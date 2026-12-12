@@ -4,6 +4,7 @@
 
 - chore(deps): dependency updates
 - fix(build): list the node.js types in tsconfig, a dependency stopped loading them
+- fix(ui): remove the disabled banner, whose enable button called a function that did not exist
 
 ## v3.1.10 (2026-11-14)
 
