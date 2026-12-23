@@ -1,3 +1,9 @@
+## v3.1.12 (Pending Release)
+
+### Changed
+
+- docs: explain matter mode and list more controllers
+
 ## v3.1.11 (2026-12-19)
 
 ### Changed

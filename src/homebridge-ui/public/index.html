@@ -98,6 +98,15 @@
   <li><a href="https://github.com/homebridge-plugins/homebridge-rainbird/wiki/Beta-Version" target="_blank">Beta Version</a></li>
   <li><a href="https://github.com/homebridge-plugins/homebridge-rainbird/wiki/Node-Version" target="_blank">Node Version</a></li>
 </ul>
+  <h5>Features</h5>
+<ul>
+  <li><strong>Matter</strong> support is available when running Homebridge v2.0+ with Matter enabled:</li>
+  <ul>
+    <li>The plugin uses Matter by default when Matter is available and enabled in Homebridge, and falls back to HAP otherwise.</li>
+    <li>Set <code>options.enableMatter: false</code> or <code>options.preferMatter: false</code> to always use HAP.</li>
+    <li>In Matter mode the controller is shown as one water valve. Opening it starts the first zone. To control each zone, turn on <strong>Show Zones as Valve Accessories</strong>, or turn Matter off to get the full HomeKit irrigation system.</li>
+  </ul>
+</ul>
   <h5>Supported Controllers</h5>
 <ul>
   <li>Any controller that supports the <a href="https://www.rainbird.com/products/lnk-wifi-module" target="_blank">RainBird LNK WiFi Module</a> should be compatible, including:</li>
@@ -106,6 +115,10 @@
     <li>ESP-TM2</li>
     <li>ESP-RZXe</li>
     <li>ESP-ME3</li>
+  </ul>
+  <li>The plugin also recognises these controllers by name, but they are less tested:</li>
+  <ul>
+    <li>ESP-Me2, ESP-RZXe2, ESP-2WIRE, ST8x-WiFi, ST8x-WiFi2, LXME2, LX-IVM, LX-IVM Pro, TM2R, TRU, TBOS-BT, RC2 and ARC8</li>
   </ul>
 </ul>
   <h5>Known Limitations</h5>
@@ -124,7 +137,7 @@
   <h5>Credits</h5>
 <ul>
   <li>To <a href="https://github.com/donavanbecker" target="_blank">@donavanbecker</a>: the original creator and maintainer of this plugin.</li>
-  <li>To <a href="https://github.com/mantorok1" target="_blank">@mantorok1</a>: the main developer of the <a href="https://github.com/donavanbecker/rainbird" target="_blank">RainBird API library</a> this plugin uses.</li>
+  <li>To <a href="https://github.com/mantorok1" target="_blank">@mantorok1</a>: the main developer of the <a href="https://github.com/homebridge-plugins/rainbird" target="_blank">RainBird API library</a> this plugin uses.</li>
   <li>To the creators/contributors of <a href="https://homebridge.io" target="_blank">Homebridge</a> who make this plugin possible.</li>
 </ul>
   <h5>Disclaimer</h5>
