@@ -40,6 +40,7 @@ Homebridge plugin to integrate RainBird irrigation controllers into HomeKit
 - **Matter** support is available when running Homebridge v2.0+ with Matter enabled:
   - The plugin uses Matter by default when Matter is available and enabled in Homebridge, and falls back to HAP otherwise.
   - Set `options.enableMatter: false` or `options.preferMatter: false` to always use HAP.
+  - In Matter mode the controller is shown as one water valve. Opening it starts the first zone. To control each zone, turn on **Show Zones as Valve Accessories**, or turn Matter off to get the full HomeKit irrigation system.
 
 ### Supported Controllers
 
@@ -48,6 +49,8 @@ Homebridge plugin to integrate RainBird irrigation controllers into HomeKit
   - ESP-TM2
   - ESP-RZXe
   - ESP-ME3
+- The plugin also recognises these controllers by name, but they are less tested:
+  - ESP-Me2, ESP-RZXe2, ESP-2WIRE, ST8x-WiFi, ST8x-WiFi2, LXME2, LX-IVM, LX-IVM Pro, TM2R, TRU, TBOS-BT, RC2 and ARC8
 
 ### Known Limitations
 
