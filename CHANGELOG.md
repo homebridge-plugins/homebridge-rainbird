@@ -3,6 +3,7 @@
 ### Changed
 
 - docs: explain matter mode and list more controllers
+- chore(deps): dependency updates
 
 ## v3.1.11 (2026-12-19)
 
