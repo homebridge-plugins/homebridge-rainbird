@@ -6,6 +6,7 @@
 - fix(matter): make valves and switches work again after a restart
 - fix(matter): keep the homekit accessories until the matter ones are really there
 - fix: refuse valve and switch commands until the controller is set up
+- fix: set up the other controllers when one does not answer
 
 ## v3.1.12 (2026-12-27)
 

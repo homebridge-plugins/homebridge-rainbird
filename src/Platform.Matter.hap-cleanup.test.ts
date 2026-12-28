@@ -98,9 +98,9 @@ describe('homekit accessories when matter is on', () => {
     }
     const platform: any = new RainbirdMatterPlatform(log, config, api)
     cached.forEach(accessory => platform.configureAccessory(accessory))
-    const done = platform.discoverDevices()
+    // Not awaited: it goes on for as long as a controller does not answer
+    void platform.discoverDevices()
     await vi.advanceTimersByTimeAsync(10_000)
-    await done
     return platform
   }
 
@@ -170,6 +170,45 @@ describe('homekit accessories when matter is on', () => {
       if (serialNumber === 'serial-10.0.0.1') {
         throw new Error('no answer')
       }
+    })
+
+    await start([
+      { ipaddress: '10.0.0.1' },
+      { ipaddress: '10.0.0.2' },
+    ], [first, second])
+
+    expect(removed()).toEqual([second])
+  })
+
+  it('stay for a controller that does not answer, until it does', async () => {
+    const first = cachedHapAccessory('10.0.0.1')
+    const second = cachedHapAccessory('10.0.0.2')
+    const gone = cachedHapAccessory('10.0.0.9')
+    let answer!: () => void
+    init.mockImplementationOnce(() => new Promise<void>(resolve => answer = resolve))
+
+    const platform = await start([
+      { ipaddress: '10.0.0.1' },
+      { ipaddress: '10.0.0.2' },
+    ], [first, second, gone])
+
+    // The other one is not kept waiting, and what is left can only go at the end
+    expect(removed()).toEqual([second])
+
+    answer()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(removed()).toEqual([second, first, gone])
+    expect(platform.accessories).toEqual([])
+  })
+
+  it('stay for the controller that could not be added to matter, and only for that one', async () => {
+    const first = cachedHapAccessory('10.0.0.1')
+    const second = cachedHapAccessory('10.0.0.2')
+    matter.registerPlatformAccessories.mockImplementation(async (_plugin: string, _platform: string, [accessory]: any[]) => {
+      if (accessory.serialNumber === 'serial-10.0.0.1') {
+        throw new Error('refused')
+      }
+      onMatter.add(accessory.UUID)
     })
 
     await start([

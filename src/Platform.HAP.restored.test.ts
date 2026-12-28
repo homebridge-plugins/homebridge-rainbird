@@ -157,4 +157,13 @@ describe('a controller that does not answer yet', () => {
     expect(commands(accessories).every(({ command }) => (command as any).setHandler)).toBe(true)
     expect(await press(accessories)).toEqual(all(accessories, SUCCESS))
   })
+
+  it('does not keep the controllers after it from being set up', async () => {
+    answers.set('10.0.0.1', new Promise(() => {}))
+    const { accessories } = start(['10.0.0.1', '10.0.0.2'])
+    await vi.advanceTimersByTimeAsync(100)
+
+    expect(new Set(accessories.map(accessory => accessory.context.deviceID))).toEqual(new Set(['serial-10.0.0.2']))
+    expect(accessories).toHaveLength(8)
+  })
 })

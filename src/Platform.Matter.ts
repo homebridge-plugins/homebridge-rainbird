@@ -25,8 +25,8 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
   public readonly matterAccessories: Map<string, any> = new Map()
   /** UUIDs of the Matter accessories registered since Homebridge started */
   private readonly registeredMatterUuids: Set<string> = new Set()
-  /** Matter accessories the current controller should have: UUID to one of its clusters */
-  private readonly wantedMatterAccessories: Map<string, string> = new Map()
+  /** The Matter accessories that should be there: UUID to controller and one of the clusters */
+  private readonly wantedMatterAccessories: Map<string, { device: devicesConfig, cluster: string }> = new Map()
   private readonly matterSubscriptions: Map<string, Subscription> = new Map()
 
   get matterApi(): any {
@@ -63,90 +63,94 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
     // With Matter on for external accessories only, Homebridge drops all others
     // without an error, so those controllers stay in HomeKit
     let devices = this.config.devices!
+    let hapControllers: Promise<void> | undefined
     const externalsOnly = this.api.isMatterExternalsOnly?.() === true
     if (externalsOnly) {
       this.warnLog('Matter is on for external accessories only on this bridge. Using HAP for the controllers that are not external.')
-      await super.discoverDevices(devices.filter(device => !device.external))
+      hapControllers = super.discoverDevices(devices.filter(device => !device.external))
       devices = devices.filter(device => device.external)
     }
 
     let allOnMatter = true
-    for (const device of devices) {
-      this.wantedMatterAccessories.clear()
-      try {
-        const { RainBirdService: RainBirdServiceCtor } = await import('rainbird')
-        const rainbird = new RainBirdServiceCtor({
-          address: device.ipaddress!,
-          password: device.password!,
-          refreshRate: this.config.options!.refreshRate,
-          showRequestResponse: device.showRequestResponse!,
-          syncTime: device.syncTime!,
-        })
+    // Side by side: the library waits until a controller answers, and one that is
+    // offline must not keep the others from being set up
+    await Promise.all([
+      hapControllers,
+      ...devices.map(async (device) => {
+        try {
+          const { RainBirdService: RainBirdServiceCtor } = await import('rainbird')
+          const rainbird = new RainBirdServiceCtor({
+            address: device.ipaddress!,
+            password: device.password!,
+            refreshRate: this.config.options!.refreshRate,
+            showRequestResponse: device.showRequestResponse!,
+            syncTime: device.syncTime!,
+          })
 
-        // Listen for log events
-        rainbird.on('log', (log) => {
-          switch (log.level) {
-            case LogLevel.ERROR:
-              this.errorLog(`From Rainbird Library: ${log.message}`)
-              break
-            case LogLevel.WARN:
-              this.warnLog(`From Rainbird Library: ${log.message}`)
-              break
-            case LogLevel.DEBUG:
-              this.debugLog(`From Rainbird Library: ${log.message}`)
-              break
-            case LogLevel.INFO:
-            default:
-              this.infoLog(`From Rainbird Library: ${log.message}`)
-          }
-        })
+          // Listen for log events
+          rainbird.on('log', (log) => {
+            switch (log.level) {
+              case LogLevel.ERROR:
+                this.errorLog(`From Rainbird Library: ${log.message}`)
+                break
+              case LogLevel.WARN:
+                this.warnLog(`From Rainbird Library: ${log.message}`)
+                break
+              case LogLevel.DEBUG:
+                this.debugLog(`From Rainbird Library: ${log.message}`)
+                break
+              case LogLevel.INFO:
+              default:
+                this.infoLog(`From Rainbird Library: ${log.message}`)
+            }
+          })
 
-        const metaData = await rainbird.init()
-        this.debugLog(JSON.stringify(metaData))
-        const capabilities = await this.detectControllerCapabilities(rainbird)
+          const metaData = await rainbird.init()
+          this.debugLog(JSON.stringify(metaData))
+          const capabilities = await this.detectControllerCapabilities(rainbird)
 
-        // Display device details
-        this.infoLog(`Matter Mode - Model: ${metaData.model}, [Version: ${metaData.version}, Serial Number: ${metaData.serialNumber}, Zones: ${JSON.stringify(metaData.zones)}]`)
+          // Display device details
+          this.infoLog(`Matter Mode - Model: ${metaData.model}, [Version: ${metaData.version}, Serial Number: ${metaData.serialNumber}, Zones: ${JSON.stringify(metaData.zones)}]`)
 
-        await this.registerMatterIrrigationSystem(device, rainbird)
-        await this.registerMatterLeakSensor(device, rainbird)
+          await this.registerMatterIrrigationSystem(device, rainbird)
+          await this.registerMatterLeakSensor(device, rainbird)
 
-        for (const zoneId of metaData.zones) {
-          await this.registerMatterZoneValve(device, rainbird, zoneId)
-          await this.registerMatterContactSensor(device, rainbird, zoneId)
-          await this.registerMatterTestZoneSwitch(device, rainbird, zoneId, capabilities.supportsTestZone)
-        }
-
-        for (const programId of ['A', 'B', 'C', 'D']) {
-          await this.registerMatterProgramSwitch(device, rainbird, programId)
-        }
-
-        await this.registerMatterStopIrrigationSwitch(device, rainbird)
-        await this.registerMatterDelayIrrigationSwitch(device, rainbird)
-
-        // Handle zone enable/disable
-        rainbird.on('zone_enable', async (zoneId, enabled) => {
-          if (enabled) {
+          for (const zoneId of metaData.zones) {
+            await this.registerMatterZoneValve(device, rainbird, zoneId)
             await this.registerMatterContactSensor(device, rainbird, zoneId)
             await this.registerMatterTestZoneSwitch(device, rainbird, zoneId, capabilities.supportsTestZone)
-          } else {
-            this.unregisterMatterAccessory(`${device.ipaddress}-${rainbird.model}-${zoneId}-contact-${rainbird.serialNumber}`)
-            this.unregisterMatterAccessory(`${device.ipaddress}-${rainbird.model}-test-${zoneId}-${rainbird.serialNumber}`)
           }
-        })
 
-        if (await this.isControllerOnMatter()) {
-          this.removeHapAccessories(this.accessories.filter(accessory => accessory.context.deviceID === rainbird.serialNumber))
-        } else {
+          for (const programId of ['A', 'B', 'C', 'D']) {
+            await this.registerMatterProgramSwitch(device, rainbird, programId)
+          }
+
+          await this.registerMatterStopIrrigationSwitch(device, rainbird)
+          await this.registerMatterDelayIrrigationSwitch(device, rainbird)
+
+          // Handle zone enable/disable
+          rainbird.on('zone_enable', async (zoneId, enabled) => {
+            if (enabled) {
+              await this.registerMatterContactSensor(device, rainbird, zoneId)
+              await this.registerMatterTestZoneSwitch(device, rainbird, zoneId, capabilities.supportsTestZone)
+            } else {
+              this.unregisterMatterAccessory(`${device.ipaddress}-${rainbird.model}-${zoneId}-contact-${rainbird.serialNumber}`)
+              this.unregisterMatterAccessory(`${device.ipaddress}-${rainbird.model}-test-${zoneId}-${rainbird.serialNumber}`)
+            }
+          })
+
+          if (await this.isControllerOnMatter(device)) {
+            this.removeHapAccessories(this.accessories.filter(accessory => accessory.context.deviceID === rainbird.serialNumber))
+          } else {
+            allOnMatter = false
+          }
+        } catch (e: any) {
           allOnMatter = false
+          this.errorLog(`Failed to connect to RainBird controller at ${device.ipaddress}: ${e.message}`)
+          this.errorLog(`Skipping device at ${device.ipaddress} and continuing with other devices...`)
         }
-      } catch (e: any) {
-        allOnMatter = false
-        this.errorLog(`Failed to connect to RainBird controller at ${device.ipaddress}: ${e.message}`)
-        this.errorLog(`Skipping device at ${device.ipaddress} and continuing with other devices...`)
-        continue
-      }
-    }
+      }),
+    ])
 
     // What is left belongs to a controller that is no longer in the config
     if (allOnMatter && !externalsOnly) {
@@ -155,22 +159,23 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
   }
 
   /**
-   * Whether every Matter accessory of the current controller is there. A failed
+   * Whether every Matter accessory of a controller is there. A failed
    * registration can also end without an error, and older Homebridge versions do
    * not wait for it, so ask for the state, and give it a moment.
    */
-  private async isControllerOnMatter(): Promise<boolean> {
+  private async isControllerOnMatter(device: devicesConfig): Promise<boolean> {
     if (!this.accessories.length) {
       return true // nothing in HomeKit to replace
     }
+    const wanted = [...this.wantedMatterAccessories].filter(([, accessory]) => accessory.device === device)
     for (let attempt = 1; ; attempt++) {
-      const found = await Promise.all([...this.wantedMatterAccessories].map(async ([uuid, cluster]) =>
+      const found = await Promise.all(wanted.map(async ([uuid, { cluster }]) =>
         this.registeredMatterUuids.has(uuid) && await this.matterApi.getAccessoryState(uuid, cluster) !== undefined))
       if (found.every(Boolean)) {
         return true
       }
       if (attempt === 5) {
-        this.warnLog('Keeping the HomeKit accessories, as not all of them could be added to Matter')
+        this.warnLog(`Keeping the HomeKit accessories of the controller at ${device.ipaddress}, as not all of them could be added to Matter`)
         return false
       }
       await new Promise(resolve => setTimeout(resolve, 1000))
@@ -219,7 +224,7 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
 
     try {
       const freshDef = buildAccessory()
-      this.wantedMatterAccessories.set(uuid, Object.keys(freshDef.clusters)[0])
+      this.wantedMatterAccessories.set(uuid, { device, cluster: Object.keys(freshDef.clusters)[0] })
       freshDef.displayName = this.clampMatterDisplayName(freshDef.displayName)
       const existing = this.matterAccessories.get(uuid)
 
