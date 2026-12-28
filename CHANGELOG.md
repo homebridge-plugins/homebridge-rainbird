@@ -3,6 +3,7 @@
 ### Changed
 
 - docs: use the new certified by homebridge badge in the readme
+- fix(matter): make valves and switches work again after a restart
 
 ## v3.1.12 (2026-12-27)
 

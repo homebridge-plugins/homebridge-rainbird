@@ -22,6 +22,8 @@ import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js'
 export class RainbirdMatterPlatform extends RainbirdPlatform {
   /** Map of Matter cached accessories restored from disk */
   public readonly matterAccessories: Map<string, any> = new Map()
+  /** UUIDs of the Matter accessories registered since Homebridge started */
+  private readonly registeredMatterUuids: Set<string> = new Set()
   private readonly matterSubscriptions: Map<string, Subscription> = new Map()
 
   get matterApi(): any {
@@ -134,8 +136,8 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
   }
 
   /**
-   * Register or update a Matter accessory. Always rebuilds the accessory definition
-   * to apply config changes and re-attach handlers, merging into the cached instance if present.
+   * Register or update a Matter accessory. Always rebuilds the accessory definition, so a
+   * config change is applied and an accessory restored from the cache gets its handlers.
    * When device.external is true the accessory is published as an external Matter accessory.
    */
   /**
@@ -164,20 +166,28 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
       freshDef.displayName = this.clampMatterDisplayName(freshDef.displayName)
       const existing = this.matterAccessories.get(uuid)
 
-      if (existing) {
-        // Always apply fresh config/handlers to cached instance so config changes and
-        // handler re-attachment are not skipped on subsequent starts.
+      if (existing && !this.registeredMatterUuids.has(uuid)) {
+        // Restored from the cache, which cannot hold the command handlers. Only a
+        // registration hands them over (an update does not), and without them Home
+        // shows a valve as open while nothing is sent to the controller. It stays on
+        // the bridge it was restored on, and keeps its saved state.
+        this.matterAccessories.set(uuid, freshDef)
+        await this.matterApi.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [freshDef])
+        this.registeredMatterUuids.add(uuid)
+        this.debugLog(`Restored cached Matter accessory: ${freshDef.displayName}`)
+      } else if (existing) {
+        // Registered earlier in this run (a zone that was enabled again), so only
+        // the details can have changed. Registering it twice is refused.
         existing.displayName = freshDef.displayName
-        existing.clusters = freshDef.clusters
-        existing.handlers = freshDef.handlers
         existing.firmwareRevision = freshDef.firmwareRevision
         if (typeof this.matterApi.updatePlatformAccessories === 'function') {
           await this.matterApi.updatePlatformAccessories([existing])
         }
-        this.debugLog(`Updated cached Matter accessory: ${existing.displayName}`)
+        this.debugLog(`Updated Matter accessory: ${existing.displayName}`)
       } else {
         this.matterAccessories.set(uuid, freshDef)
         await this.externalOrPlatformMatter(device, freshDef)
+        this.registeredMatterUuids.add(uuid)
         this.infoLog(`Registered Matter accessory: ${freshDef.displayName}`)
       }
     } catch (e: any) {
@@ -230,6 +240,7 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
       try {
         this.matterApi.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
         this.matterAccessories.delete(uuid)
+        this.registeredMatterUuids.delete(uuid)
         this.warnLog(`Removed Matter accessory: ${accessory.displayName}`)
       } catch (e: any) {
         this.errorLog(`Failed to unregister Matter accessory: ${accessory.displayName}: ${e.message}`)
