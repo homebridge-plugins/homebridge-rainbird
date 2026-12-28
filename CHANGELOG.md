@@ -4,6 +4,7 @@
 
 - docs: use the new certified by homebridge badge in the readme
 - fix(matter): make valves and switches work again after a restart
+- fix(matter): keep the homekit accessories until the matter ones are really there
 
 ## v3.1.12 (2026-12-27)
 

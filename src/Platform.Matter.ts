@@ -2,6 +2,7 @@
  *
  * Platform.Matter.ts: @homebridge-plugins/homebridge-rainbird.
  */
+import type { PlatformAccessory } from 'homebridge'
 import type { RainBirdService } from 'rainbird'
 import type { Subscription } from 'rxjs'
 
@@ -24,6 +25,8 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
   public readonly matterAccessories: Map<string, any> = new Map()
   /** UUIDs of the Matter accessories registered since Homebridge started */
   private readonly registeredMatterUuids: Set<string> = new Set()
+  /** Matter accessories the current controller should have: UUID to one of its clusters */
+  private readonly wantedMatterAccessories: Map<string, string> = new Map()
   private readonly matterSubscriptions: Map<string, Subscription> = new Map()
 
   get matterApi(): any {
@@ -35,8 +38,28 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
    * Delegate to the HAP platform implementation so fallback to HAP mode
    * continues to use the restored cache without creating duplicates.
    */
-  override configureAccessory(accessory: any): void {
+  override configureAccessory(accessory: PlatformAccessory): void {
     super.configureAccessory(accessory)
+    this.refuseCommands(accessory)
+  }
+
+  /**
+   * Refuse commands to a restored HAP accessory. It stays until its Matter one is
+   * there, and nothing is behind it: HomeKit would accept a command to stop the
+   * water that never reaches the controller. The HAP device classes replace these
+   * handlers when the controller is set up in HAP mode after all.
+   */
+  private refuseCommands(accessory: PlatformAccessory): void {
+    const { Characteristic, HapStatusError, HAPStatus } = this.hap
+    for (const service of accessory.services) {
+      for (const command of [Characteristic.Active, Characteristic.On]) {
+        if (service.testCharacteristic(command)) {
+          service.getCharacteristic(command).onSet(() => {
+            throw new HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE)
+          })
+        }
+      }
+    }
   }
 
   /**
@@ -57,15 +80,19 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
       return super.discoverDevices()
     }
 
-    // Matter mode is active, so any HAP accessories restored from cache are stale
-    // leftovers from a previous HAP run and would show up as duplicates in HomeKit (#586)
-    if (this.accessories.length) {
-      this.infoLog(`Removing ${this.accessories.length} stale cached HAP accessories as Matter mode is active`)
-      this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, this.accessories)
-      this.accessories.splice(0)
+    // With Matter on for external accessories only, Homebridge drops all others
+    // without an error, so those controllers stay in HomeKit
+    let devices = this.config.devices!
+    const externalsOnly = this.api.isMatterExternalsOnly?.() === true
+    if (externalsOnly) {
+      this.warnLog('Matter is on for external accessories only on this bridge. Using HAP for the controllers that are not external.')
+      await super.discoverDevices(devices.filter(device => !device.external))
+      devices = devices.filter(device => device.external)
     }
 
-    for (const device of this.config.devices!) {
+    let allOnMatter = true
+    for (const device of devices) {
+      this.wantedMatterAccessories.clear()
       try {
         const { RainBirdService: RainBirdServiceCtor } = await import('rainbird')
         const rainbird = new RainBirdServiceCtor({
@@ -127,12 +154,61 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
             this.unregisterMatterAccessory(`${device.ipaddress}-${rainbird.model}-test-${zoneId}-${rainbird.serialNumber}`)
           }
         })
+
+        if (await this.isControllerOnMatter()) {
+          this.removeHapAccessories(this.accessories.filter(accessory => accessory.context.deviceID === rainbird.serialNumber))
+        } else {
+          allOnMatter = false
+        }
       } catch (e: any) {
+        allOnMatter = false
         this.errorLog(`Failed to connect to RainBird controller at ${device.ipaddress}: ${e.message}`)
         this.errorLog(`Skipping device at ${device.ipaddress} and continuing with other devices...`)
         continue
       }
     }
+
+    // What is left belongs to a controller that is no longer in the config
+    if (allOnMatter && !externalsOnly) {
+      this.removeHapAccessories(this.accessories)
+    }
+  }
+
+  /**
+   * Whether every Matter accessory of the current controller is there. A failed
+   * registration can also end without an error, and older Homebridge versions do
+   * not wait for it, so ask for the state, and give it a moment.
+   */
+  private async isControllerOnMatter(): Promise<boolean> {
+    if (!this.accessories.length) {
+      return true // nothing in HomeKit to replace
+    }
+    for (let attempt = 1; ; attempt++) {
+      const found = await Promise.all([...this.wantedMatterAccessories].map(async ([uuid, cluster]) =>
+        this.registeredMatterUuids.has(uuid) && await this.matterApi.getAccessoryState(uuid, cluster) !== undefined))
+      if (found.every(Boolean)) {
+        return true
+      }
+      if (attempt === 5) {
+        this.warnLog('Keeping the HomeKit accessories, as not all of them could be added to Matter')
+        return false
+      }
+      await new Promise(resolve => setTimeout(resolve, 1000))
+    }
+  }
+
+  /**
+   * Remove HAP accessories of an earlier HAP run, which would show up as
+   * duplicates in HomeKit (#586). Their rooms and automations go with them, so
+   * only once the Matter ones are there.
+   */
+  private removeHapAccessories(accessories: PlatformAccessory[]): void {
+    if (!accessories.length) {
+      return
+    }
+    this.infoLog(`Removing ${accessories.length} stale cached HAP accessories as Matter mode is active`)
+    this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, accessories)
+    this.accessories = this.accessories.filter(accessory => !accessories.includes(accessory))
   }
 
   /**
@@ -163,6 +239,7 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
 
     try {
       const freshDef = buildAccessory()
+      this.wantedMatterAccessories.set(uuid, Object.keys(freshDef.clusters)[0])
       freshDef.displayName = this.clampMatterDisplayName(freshDef.displayName)
       const existing = this.matterAccessories.get(uuid)
 

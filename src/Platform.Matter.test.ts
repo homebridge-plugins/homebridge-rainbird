@@ -43,6 +43,7 @@ function makePlatform(cached: any[] = []) {
     api: { matter },
     matterAccessories: new Map(),
     registeredMatterUuids: new Set(),
+    wantedMatterAccessories: new Map(),
     matterSubscriptions: new Map(),
     debugLog: vi.fn(),
     infoLog: vi.fn(),
