@@ -2,7 +2,7 @@
  *
  * Platform.HAP.ts: @homebridge-plugins/homebridge-rainbird.
  */
-import type { API, DynamicPlatformPlugin, HAP, Logging, PlatformAccessory } from 'homebridge'
+import type { API, Characteristic, DynamicPlatformPlugin, HAP, Logging, PlatformAccessory } from 'homebridge'
 
 import type { devicesConfig, RainbirdPlatformConfig } from './settings.js'
 
@@ -129,8 +129,32 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
   configureAccessory(accessory: PlatformAccessory) {
     this.infoLog(`Loading accessory from cache: ${accessory.displayName}`)
 
+    this.refuseCommands(accessory)
+
     // add the restored accessory to the accessories cache so we can track if it has already been registered
     this.accessories.push(accessory)
+  }
+
+  /**
+   * Refuse commands to a restored accessory until its controller is set up, which
+   * can take long when the controller does not answer. Without a handler, HomeKit
+   * accepts a command to stop the water that never reaches the controller.
+   * DeviceBase takes these handlers off again.
+   */
+  private refuseCommands(accessory: PlatformAccessory): void {
+    const { HapStatusError, HAPStatus } = this.hap
+    for (const command of this.commands(accessory)) {
+      command.onSet(() => {
+        throw new HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE)
+      })
+    }
+  }
+
+  /** The valves and switches of an accessory: what its device class handles commands for */
+  public commands(accessory: PlatformAccessory): Characteristic[] {
+    return accessory.services.flatMap(service => [this.hap.Characteristic.Active, this.hap.Characteristic.On]
+      .filter(command => service.testCharacteristic(command))
+      .map(command => service.getCharacteristic(command)))
   }
 
   /**

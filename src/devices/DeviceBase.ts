@@ -50,6 +50,12 @@ export abstract class DeviceBase {
     this.config = this.platform.config
     this.hap = this.api.hap
 
+    // The controller is there, so stop refusing commands. This has to be before the
+    // device sets its first values, as those would be refused as well.
+    for (const command of this.platform.commands(accessory)) {
+      command.removeOnSet()
+    }
+
     this.getDeviceLogSettings(device)
     this.getDeviceRateSettings(device)
     this.getDeviceConfigSettings(device)

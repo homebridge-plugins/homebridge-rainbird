@@ -40,26 +40,6 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
    */
   override configureAccessory(accessory: PlatformAccessory): void {
     super.configureAccessory(accessory)
-    this.refuseCommands(accessory)
-  }
-
-  /**
-   * Refuse commands to a restored HAP accessory. It stays until its Matter one is
-   * there, and nothing is behind it: HomeKit would accept a command to stop the
-   * water that never reaches the controller. The HAP device classes replace these
-   * handlers when the controller is set up in HAP mode after all.
-   */
-  private refuseCommands(accessory: PlatformAccessory): void {
-    const { Characteristic, HapStatusError, HAPStatus } = this.hap
-    for (const service of accessory.services) {
-      for (const command of [Characteristic.Active, Characteristic.On]) {
-        if (service.testCharacteristic(command)) {
-          service.getCharacteristic(command).onSet(() => {
-            throw new HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE)
-          })
-        }
-      }
-    }
   }
 
   /**
