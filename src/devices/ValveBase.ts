@@ -15,6 +15,9 @@ import { DeviceBase } from './DeviceBase.js'
 /** How long the controller has to confirm that a zone is stopped */
 const STOP_TIMEOUT_SECONDS = 10
 
+/** Stands for all zones at once, as zones count from 1 */
+const ALL_ZONES = 0
+
 /** What the library logs when a zone was not started */
 const START_FAILED_RE = /^(?:Zone (\d+): (?:Failed to start|Queue error)|Failed to stack run zone (\d+):)/
 
@@ -51,6 +54,7 @@ export abstract class ValveBase extends DeviceBase {
   protected async startZone(zone: number, durationSeconds: number): Promise<void> {
     this.startedZones.add(zone)
     this.pendingStops.delete(zone)
+    this.pendingStops.delete(ALL_ZONES)
     if (this.platform.supportsStackRunZone(this.accessory.context.deviceID)) {
       const durationMinutes = Math.max(1, Math.min(Math.ceil(durationSeconds / 60), 255))
       await this.rainbird!.stackRunZone(0, zone, durationMinutes)
@@ -59,14 +63,27 @@ export abstract class ValveBase extends DeviceBase {
     }
   }
 
-  /**
-   * Stop a zone. The library tries it again without an end when the controller
-   * does not answer, so do not wait for longer than it normally takes.
-   */
   protected async stopZone(zone: number): Promise<void> {
     this.startedZones.delete(zone)
+    await this.confirmStop(zone, () => this.rainbird!.deactivateZone(zone))
+  }
+
+  /** Stop all watering, also of zones that still wait and of a schedule that runs */
+  protected async stopAllZones(): Promise<void> {
+    this.startedZones.clear()
+    await this.confirmStop(ALL_ZONES, () => {
+      this.rainbird!.deactivateAllZones()
+      return this.rainbird!.stopIrrigation()
+    })
+  }
+
+  /**
+   * Send a stop command. The library tries it again without an end when the controller
+   * does not answer, so do not wait for longer than it normally takes.
+   */
+  private async confirmStop(zone: number, send: () => Promise<void>): Promise<void> {
     // One that still waits is not sent twice, as the second could skip another zone
-    const stop = this.pendingStops.get(zone) ?? this.rainbird!.deactivateZone(zone)
+    const stop = this.pendingStops.get(zone) ?? send()
     this.pendingStops.set(zone, stop)
     const done = () => {
       if (this.pendingStops.get(zone) === stop) {
@@ -102,10 +119,12 @@ export abstract class ValveBase extends DeviceBase {
     this.commandFailed(zone, `Zone ${zone} could not be turned on. The RainBird message before this one says why.`)
   }
 
-  protected commandFailed(zone: number, message: string): void {
+  protected commandFailed(zones: number | number[], message: string): void {
     this.errorLog(message)
     // After a failed stop, the library no longer has the zone as active while it still runs
-    this.showZoneActive(zone, this.rainbird!.isActive(zone) || this.rainbird!.isInUse(zone))
+    for (const zone of [zones].flat()) {
+      this.showZoneActive(zone, this.rainbird!.isActive(zone) || this.rainbird!.isInUse(zone))
+    }
     this.rainbird!.refreshStatus()
   }
 }

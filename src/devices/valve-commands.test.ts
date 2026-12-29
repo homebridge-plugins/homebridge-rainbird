@@ -42,6 +42,10 @@ function makeRainbird() {
       Object.assign(zones.get(zone)!, { active: false, queued: false })
     }),
     stackRunZone: vi.fn(async () => {}),
+    deactivateAllZones: vi.fn(() => {
+      zones.forEach(zone => Object.assign(zone, { active: false, queued: false }))
+    }),
+    stopIrrigation: vi.fn(async () => {}),
   })
 }
 
@@ -73,6 +77,8 @@ function setUp(rainbird: ReturnType<typeof makeRainbird>, supportsStackRunZone =
 
   return {
     log,
+    /** The main on/off of the irrigation system */
+    main: system.getService(hap.Service.IrrigationSystem).getCharacteristic(Active),
     /** A zone of the irrigation system */
     systemValve: (id: number) => system.getServiceById(hap.Service.Valve, `${id}`).getCharacteristic(Active),
     /** Zone 1 as an accessory of its own */
@@ -294,5 +300,89 @@ describe('a valve command that does not work', () => {
     expect(errors(log)).toEqual([
       expect.stringContaining('Zone 1 could not be turned on'),
     ])
+  })
+})
+
+describe('turning the whole irrigation system off', () => {
+  const errors = (log: any) => log.error.mock.calls.map(([, message]: string[]) => message)
+
+  /** Zone 1 runs and zone 2 waits for it */
+  function watering() {
+    const rainbird = makeRainbird()
+    const parts = setUp(rainbird)
+    Object.assign(rainbird.state.get(1)!, { active: true, running: true })
+    rainbird.state.get(2)!.queued = true
+    rainbird.emit('status')
+    return { rainbird, ...parts }
+  }
+
+  it('stops all watering, also the zones that still wait', async () => {
+    const { rainbird, log, main, systemValve } = watering()
+    rainbird.stopIrrigation.mockImplementation(async () => {
+      rainbird.state.get(1)!.running = false
+      rainbird.emit('status')
+    })
+
+    await main.handleSetRequest(0)
+    await vi.advanceTimersByTimeAsync(200)
+
+    expect(rainbird.stopIrrigation).toHaveBeenCalledTimes(1)
+    expect(rainbird.isActive()).toBe(false)
+    expect(systemValve(1).value).toBe(0)
+    expect(systemValve(2).value).toBe(0)
+    expect(errors(log)).toEqual([])
+  })
+
+  it('goes out after a zone that was tapped just before', async () => {
+    const rainbird = makeRainbird()
+    const { main, systemValve } = setUp(rainbird)
+
+    await systemValve(1).handleSetRequest(1)
+    await vi.advanceTimersByTimeAsync(20)
+    await main.handleSetRequest(0)
+    await vi.advanceTimersByTimeAsync(200)
+
+    expect(rainbird.activateZone.mock.invocationCallOrder[0]).toBeLessThan(rainbird.stopIrrigation.mock.invocationCallOrder[0])
+    expect(rainbird.isActive()).toBe(false)
+  })
+
+  it('shows and logs it when the controller refuses', async () => {
+    const { rainbird, log, main, systemValve } = watering()
+    rainbird.stopIrrigation.mockRejectedValueOnce(new Error('refused'))
+
+    await main.handleSetRequest(0)
+    await vi.advanceTimersByTimeAsync(200)
+
+    expect(main.value).toBe(1)
+    expect(systemValve(1).value).toBe(1)
+    expect(errors(log)).toEqual(['The irrigation system could not be turned off: refused'])
+    expect(rainbird.refreshStatus).toHaveBeenCalled()
+  })
+
+  it('shows and logs it when the controller does not answer, and sends the stop only once', async () => {
+    const { rainbird, log, main } = watering()
+    rainbird.stopIrrigation.mockImplementation(() => new Promise<void>(() => {}))
+
+    await main.handleSetRequest(0)
+    await vi.advanceTimersByTimeAsync(10_200)
+    expect(main.value).toBe(1)
+    expect(errors(log)).toEqual([
+      expect.stringContaining('did not confirm it within 10 seconds'),
+    ])
+
+    await main.handleSetRequest(0)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(rainbird.stopIrrigation).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends nothing when it is turned on', async () => {
+    const rainbird = makeRainbird()
+    const { main } = setUp(rainbird)
+
+    await main.handleSetRequest(1)
+    await vi.advanceTimersByTimeAsync(200)
+
+    expect(rainbird.stopIrrigation).not.toHaveBeenCalled()
+    expect(rainbird.activateZone).not.toHaveBeenCalled()
   })
 })

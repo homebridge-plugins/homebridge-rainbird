@@ -38,7 +38,7 @@ export class IrrigationSystem extends ValveBase {
 
   // Irrigation System Updates
   private irrigationSystemUpdateInProgress!: boolean
-  private doIrrigationSystemUpdate: Subject<{ zone: number, active: CharacteristicValue }>
+  private doIrrigationSystemUpdate: Subject<{ zone?: number, active: CharacteristicValue }>
 
   constructor(
     readonly platform: RainbirdPlatform,
@@ -264,6 +264,11 @@ export class IrrigationSystem extends ValveBase {
         mergeMap(changes => changes.pipe(debounceTime(this.devicePushRate * 1000))),
       )
       .subscribe(async ({ zone, active }) => {
+        if (zone === undefined) {
+          await this.pushSystemChange(active)
+          this.irrigationSystemUpdateInProgress = false
+          return
+        }
         try {
           await this.pushChanges(zone, active)
         } catch (e: any) {
@@ -382,6 +387,25 @@ export class IrrigationSystem extends ValveBase {
     )
   }
 
+  /**
+   * Turning the whole system off stops the water early. There is nothing to send for
+   * on, as the controller does not say which zone that would be.
+   */
+  private async pushSystemChange(active: CharacteristicValue): Promise<void> {
+    if (active === this.hap.Characteristic.Active.ACTIVE) {
+      this.rainbird!.refreshStatus()
+      return
+    }
+    try {
+      await this.stopAllZones()
+    } catch (e: any) {
+      this.irrigation.Active = this.hap.Characteristic.Active.ACTIVE
+      this.commandFailed([
+        ...this.valves.keys(),
+      ], `The irrigation system could not be turned off: ${e?.message ?? e}`)
+    }
+  }
+
   protected showZoneActive(zone: number, active: boolean): void {
     this.valves.get(zone)!.Active = active
       ? this.hap.Characteristic.Active.ACTIVE
@@ -392,6 +416,8 @@ export class IrrigationSystem extends ValveBase {
   private setActive(value: CharacteristicValue) {
     this.debugLog(`${this.constructor.name} ${this.accessory.displayName}, Set Active: ${value}`)
     this.irrigation.Active = value
+    // Waits like a zone does, so that it is sent after a zone that was tapped just before
+    this.doIrrigationSystemUpdate.next({ active: value })
   }
 
   private setValveActive(zone: number, value: CharacteristicValue) {
