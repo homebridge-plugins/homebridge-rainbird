@@ -93,6 +93,23 @@ describe('the delay switch in homekit', () => {
     expect(rainbird.listenerCount('log')).toBe(0)
   })
 
+  it('sets and ends the delay, and says so when that does not work', async () => {
+    const { rainbird } = makeRainbird()
+    const on = setUp(rainbird)
+
+    await expect(on.handleSetRequest(true)).rejects.toBe(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE)
+    await expect(on.handleSetRequest(false)).rejects.toBe(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE)
+
+    rainbird._client.setIrrigstionDelay = vi.fn(async () => {})
+    await on.handleSetRequest(true)
+    await on.handleSetRequest(false)
+    expect(rainbird._client.setIrrigstionDelay.mock.calls).toEqual([
+      [2],
+      [0],
+    ])
+    expect(rainbird.listenerCount('log')).toBe(0)
+  })
+
   it('keeps what it shows when the hourly update fails', async () => {
     const { rainbird, answer } = makeRainbird(2)
     const on = setUp(rainbird)
@@ -107,6 +124,40 @@ describe('the delay switch in homekit', () => {
     await vi.advanceTimersByTimeAsync(HOUR)
     expect(on.value).toBe(false)
   })
+})
+
+it('the delay switch in matter refuses a command that did not reach the controller', async () => {
+  const { rainbird } = makeRainbird()
+  const platform: any = new RainbirdMatterPlatform(makeLog(), {
+    platform: 'Rainbird',
+    devices: [],
+    options: { logging: 'standard' },
+  } as any, {
+    hap,
+    on: vi.fn(),
+    matter: {
+      uuid: {
+        generate: (seed: string) => seed,
+      },
+      deviceTypes: {},
+      registerPlatformAccessories: vi.fn(async () => {}),
+      updateAccessoryState: vi.fn(async () => {}),
+    },
+  } as any)
+  await platform.registerMatterDelayIrrigationSwitch({ ipaddress: '10.0.0.1', showDelayIrrigationSwitch: true, irrigationDelay: 3 }, rainbird)
+  const [[, , [{ handlers }]]] = platform.matterApi.registerPlatformAccessories.mock.calls
+
+  await expect(handlers.onOff.on()).rejects.toThrow('Failed Request')
+  await expect(handlers.onOff.off()).rejects.toThrow('Failed Request')
+
+  rainbird._client.setIrrigstionDelay = vi.fn(async () => {})
+  await handlers.onOff.on()
+  await handlers.onOff.off()
+  expect(rainbird._client.setIrrigstionDelay.mock.calls).toEqual([
+    [3],
+    [0],
+  ])
+  platform.handlers.forEach((handler: any) => handler.shutdown())
 })
 
 describe('the delay switch in matter', () => {

@@ -11,7 +11,7 @@ import type { devicesConfig } from './settings.js'
 import { LogLevel } from 'rainbird'
 import { concatMap, defer, fromEvent, repeat, timer } from 'rxjs'
 
-import { readIrrigationDelay } from './devices/DelayIrrigationSwitch.js'
+import { readIrrigationDelay, writeIrrigationDelay } from './devices/DelayIrrigationSwitch.js'
 import { watchFailedStarts } from './devices/ValveBase.js'
 import { RainbirdPlatform } from './Platform.HAP.js'
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js'
@@ -781,10 +781,10 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
       handlers: {
         onOff: {
           on: async () => {
-            await rainbird.setIrrigationDelay(irrigationDelay)
+            await writeIrrigationDelay(rainbird, irrigationDelay)
           },
           off: async () => {
-            await rainbird.setIrrigationDelay(0)
+            await writeIrrigationDelay(rainbird, 0)
           },
         },
       },

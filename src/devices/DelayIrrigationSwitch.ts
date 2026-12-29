@@ -38,6 +38,11 @@ export function readIrrigationDelay(rainbird: RainBirdService): Promise<number> 
   return orThrow(rainbird, /^Failed to get irrigation delay/, () => rainbird.getIrrigationDelay())
 }
 
+/** Delay watering for a number of days. Throws when that did not reach the controller. */
+export function writeIrrigationDelay(rainbird: RainBirdService, days: number): Promise<void> {
+  return orThrow(rainbird, /^Failed to set irrigation delay|^Failed Request:.*\[IrrigationDelaySetRequest\]/, () => rainbird.setIrrigationDelay(days))
+}
+
 export class DelayIrrigationSwitch extends DeviceBase {
   // Service
   private service: Service
@@ -71,10 +76,13 @@ export class DelayIrrigationSwitch extends DeviceBase {
       })
       .onSet(async (value: CharacteristicValue) => {
         this.debugLog(`${this.constructor.name}: ${this.accessory.displayName}, Set On: ${value}`)
-        if (value) {
-          await this.rainbird!.setIrrigationDelay(this.device.irrigationDelay!)
-        } else {
-          await this.rainbird!.setIrrigationDelay(0)
+        try {
+          await writeIrrigationDelay(this.rainbird!, value
+            ? this.device.irrigationDelay!
+            : 0)
+        } catch (e: any) {
+          this.errorLog(`The irrigation delay could not be changed: ${e.message}`)
+          throw new this.hap.HapStatusError(this.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE)
         }
       })
 
