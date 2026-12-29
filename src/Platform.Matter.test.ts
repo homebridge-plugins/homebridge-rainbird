@@ -355,3 +355,63 @@ describe('a matter accessory that is turned off in the settings', () => {
     expect(platform.errorLog).toHaveBeenCalledWith(expect.stringContaining('shutting down'))
   })
 })
+
+describe('a controller that moved to a new ip address, with matter (#613)', () => {
+  const uuids = (accessories: Iterable<any>) => [...accessories].map(({ UUID }) => UUID).sort()
+
+  it('keeps every accessory, and still does after the next restart', async () => {
+    const saved = await savedAccessories({ ...everything, ipaddress: '192.168.1.20' })
+    let cached = saved
+    for (const ipaddress of ['10.0.0.5', '10.0.0.5', '10.0.0.6']) {
+      const { platform, matter } = makePlatform(cached)
+      await setUpController(platform, { ...everything, ipaddress })
+
+      expect(uuids(matter.registered.values())).toEqual(uuids(saved))
+      expect(platform.errorLog).not.toHaveBeenCalled()
+      cached = [
+        ...matter.registered.values(),
+      ].map(accessory => ({ ...accessory, handlers: undefined }))
+    }
+  })
+
+  it('still updates them, and removes one that is turned off', async () => {
+    const { platform, matter } = makePlatform(await savedAccessories({ ...everything, ipaddress: '192.168.1.20' }))
+    const rainbird = await setUpController(platform, { ...everything, ipaddress: '10.0.0.5', showRainSensor: false })
+
+    rainbird.isActive = () => true
+    rainbird.emit('status')
+
+    expect(matter.state.get('192.168.1.20-ESP-valve-1-a1b2 valveConfigurationAndControl')).toEqual({ currentState: 1, targetState: 1 })
+    expect([
+      ...matter.registered.values(),
+    ].map(({ model }) => model)).not.toContain('WR2')
+    expect(matter.unregisterPlatformAccessories).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not take the accessories of another controller', async () => {
+    const saved = await savedAccessories({ ...everything, ipaddress: '192.168.1.20', serialNumber: 'other' })
+    const { platform, matter } = makePlatform(saved)
+
+    await setUpController(platform, { ...everything, ipaddress: '10.0.0.5' })
+
+    expect(matter.registered.size).toBe(8)
+    expect(uuids(matter.registered.values()).every(uuid => uuid.startsWith('10.0.0.5-'))).toBe(true)
+  })
+
+  it('does not mix up two controllers that both report no serial number', async () => {
+    const serialNumber = '00000000000000'
+    const first = { ...everything, ipaddress: '192.168.1.20', serialNumber }
+    const second = { ...everything, ipaddress: '192.168.1.21', serialNumber }
+    const { platform, matter } = makePlatform(await savedAccessories(first))
+    platform.config = {
+      devices: [first, second],
+      options: {},
+    }
+
+    await setUpController(platform, second)
+    await setUpController(platform, first)
+
+    expect(matter.registered.size).toBe(16)
+    expect(platform.errorLog).not.toHaveBeenCalled()
+  })
+})
