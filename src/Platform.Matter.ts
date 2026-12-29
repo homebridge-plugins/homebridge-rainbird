@@ -11,6 +11,7 @@ import type { devicesConfig } from './settings.js'
 import { LogLevel } from 'rainbird'
 import { fromEvent } from 'rxjs'
 
+import { watchFailedStarts } from './devices/ValveBase.js'
 import { RainbirdPlatform } from './Platform.HAP.js'
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js'
 
@@ -426,6 +427,15 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
     setTimeout(() => void this.updateMatterState(uuidKey, 'onOff', { onOff: false }), 500)
   }
 
+  /** Show a valve as it is, and say so in the log, when a zone that it opened did not start */
+  private watchMatterValve(uuidKey: string, displayName: string, rainbird: RainBirdService, startedZones: Set<number>, state: () => Record<string, number>): Subscription {
+    return watchFailedStarts(rainbird, startedZones, (zone) => {
+      this.errorLog(`${displayName}: Zone ${zone} could not be turned on. The RainBird message before this one says why.`)
+      void this.updateMatterState(uuidKey, 'valveConfigurationAndControl', state()) // never throws
+      rainbird.refreshStatus()
+    })
+  }
+
   // ─── Irrigation System ───────────────────────────────────────────────────────
 
   private async registerMatterIrrigationSystem(device: devicesConfig, rainbird: RainBirdService): Promise<void> {
@@ -439,6 +449,14 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
       ? await this.validateAndCleanDisplayName(device.configDeviceName, 'configDeviceName', device.configDeviceName)
       : await this.validateAndCleanDisplayName(rainbird.model, 'model', rainbird.model)
 
+    const startedZones = new Set<number>()
+    const state = () => {
+      const open = rainbird.isInUse()
+        ? 1
+        : 0
+      return { currentState: open, targetState: open }
+    }
+
     await this.registerOrUpdateMatterAccessory(device, uuidKey, () => ({
       UUID: this.matterApi.uuid.generate(uuidKey),
       displayName,
@@ -449,24 +467,19 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
       firmwareRevision: rainbird.version ?? this.version,
       hardwareRevision: '1.0.0',
       clusters: {
-        valveConfigurationAndControl: {
-          currentState: rainbird.isInUse()
-            ? 1
-            : 0,
-          targetState: rainbird.isInUse()
-            ? 1
-            : 0,
-        },
+        valveConfigurationAndControl: state(),
       },
       handlers: {
         valveConfigurationAndControl: {
           open: async (request: any) => {
             const zones = rainbird.zones
             if (zones.length > 0) {
+              startedZones.add(zones[0])
               rainbird.activateZone(zones[0], request?.openDuration ?? 300)
             }
           },
           close: async () => {
+            startedZones.clear()
             await rainbird.stopIrrigation()
           },
         },
@@ -474,18 +487,15 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
       context: { deviceId: uuidKey },
     }))
 
-    this.ensureMatterSubscription(uuidKey, () => fromEvent(rainbird, 'status').subscribe({
-      next: async () => {
-        await this.updateMatterState(uuidKey, 'valveConfigurationAndControl', {
-          currentState: rainbird.isInUse()
-            ? 1
-            : 0,
-          targetState: rainbird.isInUse()
-            ? 1
-            : 0,
-        })
-      },
-    }))
+    this.ensureMatterSubscription(uuidKey, () => {
+      const subscription = fromEvent(rainbird, 'status').subscribe({
+        next: async () => {
+          await this.updateMatterState(uuidKey, 'valveConfigurationAndControl', state())
+        },
+      })
+      subscription.add(this.watchMatterValve(uuidKey, displayName, rainbird, startedZones, state))
+      return subscription
+    })
   }
 
   // ─── Leak Sensor ─────────────────────────────────────────────────────────────
@@ -547,6 +557,13 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
       : name
     const displayName = await this.validateAndCleanDisplayName(rawName, `configDeviceName ${name}`, rawName)
     const durationSeconds = 300
+    const startedZones = new Set<number>()
+    const state = () => {
+      const open = rainbird.isActive(zoneId)
+        ? 1
+        : 0
+      return { currentState: open, targetState: open }
+    }
 
     await this.registerOrUpdateMatterAccessory(device, uuidKey, () => ({
       UUID: this.matterApi.uuid.generate(uuidKey),
@@ -558,21 +575,16 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
       firmwareRevision: rainbird.version ?? this.version,
       hardwareRevision: '1.0.0',
       clusters: {
-        valveConfigurationAndControl: {
-          currentState: rainbird.isActive(zoneId)
-            ? 1
-            : 0,
-          targetState: rainbird.isActive(zoneId)
-            ? 1
-            : 0,
-        },
+        valveConfigurationAndControl: state(),
       },
       handlers: {
         valveConfigurationAndControl: {
           open: async (request: any) => {
+            startedZones.add(zoneId)
             rainbird.activateZone(zoneId, request?.openDuration ?? durationSeconds)
           },
           close: async () => {
+            startedZones.delete(zoneId)
             await rainbird.deactivateZone(zoneId)
           },
         },
@@ -580,18 +592,15 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
       context: { deviceId: uuidKey, zoneId },
     }))
 
-    this.ensureMatterSubscription(uuidKey, () => fromEvent(rainbird, 'status').subscribe({
-      next: async () => {
-        await this.updateMatterState(uuidKey, 'valveConfigurationAndControl', {
-          currentState: rainbird.isActive(zoneId)
-            ? 1
-            : 0,
-          targetState: rainbird.isActive(zoneId)
-            ? 1
-            : 0,
-        })
-      },
-    }))
+    this.ensureMatterSubscription(uuidKey, () => {
+      const subscription = fromEvent(rainbird, 'status').subscribe({
+        next: async () => {
+          await this.updateMatterState(uuidKey, 'valveConfigurationAndControl', state())
+        },
+      })
+      subscription.add(this.watchMatterValve(uuidKey, displayName, rainbird, startedZones, state))
+      return subscription
+    })
   }
 
   // ─── Contact Sensor ──────────────────────────────────────────────────────────

@@ -4,6 +4,7 @@
  */
 import type { PlatformAccessory } from 'homebridge'
 import type { RainBirdService } from 'rainbird'
+import type { Subscription } from 'rxjs'
 
 import type { RainbirdPlatform } from '../Platform.HAP.js'
 import type { devicesConfig } from '../settings.js'
@@ -20,6 +21,28 @@ const ALL_ZONES = 0
 
 /** What the library logs when a zone was not started */
 const START_FAILED_RE = /^(?:Zone (\d+): (?:Failed to start|Queue error)|Failed to stack run zone (\d+):)/
+
+/**
+ * The library starts a zone later, after the zones before it, and does not throw
+ * when that fails. It only logs it. So this watches the log for the zones in the set.
+ */
+export function watchFailedStarts(rainbird: RainBirdService, startedZones: Set<number>, failed: (zone: number) => void): Subscription {
+  return fromEvent(rainbird, 'log').subscribe({
+    next: (log: any) => {
+      const [, queuedZone, stackedZone] = String(log?.message).match(START_FAILED_RE) ?? []
+      const zone = Number(queuedZone ?? stackedZone)
+      if (!startedZones.delete(zone)) {
+        return
+      }
+      // The library keeps a zone that failed in its queue as waiting, also in later
+      // status updates. This takes it out, and sends nothing as it does not run
+      if (queuedZone && !rainbird.isInUse(zone)) {
+        void rainbird.deactivateZone(zone)
+      }
+      failed(zone)
+    },
+  })
+}
 
 /**
  * Starts and stops zones for the accessories with valves. HomeKit already has its
@@ -39,13 +62,8 @@ export abstract class ValveBase extends DeviceBase {
   ) {
     super(platform, accessory, device, rainbird)
 
-    // The library starts a zone later, after the zones before it, and does not
-    // throw when that fails. It only logs it
-    this.subscriptions.push(
-      fromEvent(rainbird, 'log').subscribe({
-        next: (log: any) => this.checkFailedStart(String(log?.message)),
-      }),
-    )
+    this.subscriptions.push(watchFailedStarts(rainbird, this.startedZones, zone =>
+      this.commandFailed(zone, `Zone ${zone} could not be turned on. The RainBird message before this one says why.`)))
   }
 
   /** Show in HomeKit if a zone is on, after a command for it failed */
@@ -103,20 +121,6 @@ export abstract class ValveBase extends DeviceBase {
     } finally {
       clearTimeout(timeout)
     }
-  }
-
-  private checkFailedStart(message: string): void {
-    const [, queuedZone, stackedZone] = message.match(START_FAILED_RE) ?? []
-    const zone = Number(queuedZone ?? stackedZone)
-    if (!this.startedZones.delete(zone)) {
-      return
-    }
-    // The library keeps a zone that failed in its queue as waiting, also in later
-    // status updates. This takes it out, and sends nothing as it does not run
-    if (queuedZone && !this.rainbird!.isInUse(zone)) {
-      void this.rainbird!.deactivateZone(zone)
-    }
-    this.commandFailed(zone, `Zone ${zone} could not be turned on. The RainBird message before this one says why.`)
   }
 
   protected commandFailed(zones: number | number[], message: string): void {

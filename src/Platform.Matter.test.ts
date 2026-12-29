@@ -7,6 +7,7 @@
  */
 import { EventEmitter } from 'node:events'
 
+import { RainBirdService } from 'rainbird'
 import { describe, expect, it, vi } from 'vitest'
 
 import { RainbirdMatterPlatform } from './Platform.Matter.js'
@@ -494,4 +495,137 @@ describe('two controllers that both report only zeros as serial number, with mat
 
     expect(removed).toHaveLength(7)
   })
+})
+
+describe.each([
+  ['the valve of a zone', 'ESP-valve-1'],
+  ['the valve of the controller', 'ESP'],
+])('%s, with matter', (_name, model) => {
+  const failed = 'Zone 1: Failed to start [Error: offline]'
+
+  /** The valve, and what happens when it is used as Homebridge does it */
+  async function setUp() {
+    const { platform, matter } = makePlatform()
+    const rainbird = await setUpController(platform, everything)
+    let queued = false
+    let running = false
+    Object.assign(rainbird, {
+      zones: [1, 2],
+      isActive: () => queued || running,
+      isInUse: () => running,
+      activateZone: vi.fn(() => queued = true),
+      deactivateZone: vi.fn(async () => queued = false),
+      stopIrrigation: vi.fn(async () => {}),
+      refreshStatus: vi.fn(),
+    })
+    const { UUID, handlers } = [
+      ...matter.registered.values(),
+    ].find(accessory => accessory.model === model)
+    const show = (state: number) => matter.updateAccessoryState(UUID, 'valveConfigurationAndControl', { currentState: state, targetState: state })
+    return {
+      platform,
+      rainbird,
+      /** Homebridge shows the valve as open or closed after the handler */
+      async tap(command: 'open' | 'close') {
+        await handlers.valveConfigurationAndControl[command]({})
+        await show(command === 'open'
+          ? 1
+          : 0)
+      },
+      run: () => running = true,
+      log: (message: string) => rainbird.emit('log', { level: 'warn', message }),
+      shown: () => matter.state.get(`${UUID} valveConfigurationAndControl`),
+    }
+  }
+  const open = { currentState: 1, targetState: 1 }
+  const closed = { currentState: 0, targetState: 0 }
+
+  it('goes back to closed when the zone does not start, and the log says so', async () => {
+    const { platform, rainbird, tap, log, shown } = await setUp()
+
+    await tap('open')
+    log('Zone 2: Failed to start [Error: offline]') // another zone
+    expect(shown()).toEqual(open)
+    expect(platform.errorLog).not.toHaveBeenCalled()
+
+    log(failed)
+    expect(shown()).toEqual(closed)
+    expect(platform.errorLog).toHaveBeenCalledTimes(1)
+    expect(platform.errorLog).toHaveBeenCalledWith(expect.stringContaining('Zone 1 could not be turned on'))
+    expect(rainbird.refreshStatus).toHaveBeenCalled()
+    // Not left as waiting in the library, which a later status would bring back
+    rainbird.emit('status')
+    expect(shown()).toEqual(closed)
+  })
+
+  it('stays open when the zone runs already', async () => {
+    const { tap, run, log, shown } = await setUp()
+
+    await tap('open')
+    run()
+    log(failed)
+
+    expect(shown()).toEqual(open)
+  })
+
+  it('says nothing about a zone that it did not open, or closed again', async () => {
+    const { platform, tap, log } = await setUp()
+
+    log(failed)
+    await tap('open')
+    await tap('close')
+    log(failed)
+
+    expect(platform.errorLog).not.toHaveBeenCalled()
+  })
+})
+
+// The library only logs a failed start, so a new version with another text would hide it again
+it('a matter valve goes back to closed when the real library cannot start the zone', async () => {
+  const rainbird: any = new RainBirdService({
+    address: '10.0.0.1',
+    password: 'x',
+    refreshRate: 0,
+    showRequestResponse: false,
+    syncTime: false,
+  })
+  rainbird._metadata = {
+    model: 'ESP',
+    serialNumber: 'a1b2',
+    version: '1',
+    zones: [1],
+  }
+  rainbird._zones = {
+    1: {
+      active: false,
+      queued: false,
+      running: false,
+      remainingDuration: 0,
+    },
+  }
+  rainbird._client = {
+    async getProgramZoneState() {
+      throw new Error('offline')
+    },
+  }
+  const { platform, matter } = makePlatform()
+  const controller = { ...device, showZoneValve: true, includeZones: '' }
+  platform.config = {
+    devices: [controller],
+    options: {},
+  }
+  await platform.registerMatterZoneValve(controller, rainbird, 1)
+  const [[uuid, { handlers }]] = matter.registered
+
+  vi.useFakeTimers()
+  try {
+    await handlers.valveConfigurationAndControl.open({})
+    expect(rainbird.isActive(1)).toBe(true)
+    await vi.advanceTimersByTimeAsync(200)
+  } finally {
+    vi.useRealTimers()
+  }
+
+  expect(matter.state.get(`${uuid} valveConfigurationAndControl`)).toEqual({ currentState: 0, targetState: 0 })
+  expect(rainbird.isActive(1)).toBe(false)
 })
