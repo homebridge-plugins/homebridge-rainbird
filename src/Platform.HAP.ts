@@ -19,7 +19,7 @@ import { StopIrrigationSwitch } from './devices/StopIrrigationSwitch.js'
 import { TestZoneSwitch } from './devices/TestZoneSwitch.js'
 import { ZoneValve } from './devices/ZoneValve.js'
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js'
-import { hasSerialNumber } from './utils.js'
+import { hasSerialNumber, retryDelayMs } from './utils.js'
 
 interface ControllerCapabilities {
   supportsControllerFirmwareVersion: boolean
@@ -30,6 +30,8 @@ interface ControllerCapabilities {
   supportsControllerEventTimestamp: boolean
   supportsStackRunZone: boolean
 }
+
+type ControllerMetaData = Awaited<ReturnType<RainBirdService['init']>>
 
 const COMMAND_ID_CONTROLLER_FIRMWARE_VERSION = 0x0B
 const COMMAND_ID_RETRIEVE_SCHEDULE = 0x20
@@ -381,11 +383,11 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
               this.infoLog(`From Rainbird Library: ${log.message}`)
           }
         })
-        const metaData = await rainbird.init()
-        this.debugLog(JSON.stringify(metaData))
-        const capabilities = await this.detectControllerCapabilities(rainbird)
+        const { metaData, capabilities } = await this.untilReady(device, rainbird)
         this.controllerCapabilities.set(rainbird, capabilities)
+        // Only for the debug log, so no reason to go without the accessories
         await this.logControllerEnhancements(rainbird, capabilities)
+          .catch((e: any) => this.debugLog(`Could not read the extra values of the controller: ${e.message}`))
 
         // Display device details
         this.infoLog(`Model: ${metaData.model}, [Version: ${metaData.version}, Serial Number: ${metaData.serialNumber}, Zones: ${JSON.stringify(metaData.zones)}]`)
@@ -428,30 +430,53 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
           }
         })
       } catch (e: any) {
-        this.errorLog(`Failed to connect to RainBird controller at ${device.ipaddress}: ${e.message}`)
-
-        // Provide specific troubleshooting guidance based on error type
-        if (e.message?.includes('ECONNREFUSED')) {
-          this.errorLog('Connection refused - Troubleshooting steps:')
-          this.errorLog('  1. Verify the RainBird controller is powered on and connected to your network')
-          this.errorLog('  2. Check that the IP address in your config matches your controller\'s actual IP')
-          this.errorLog('  3. Ensure your controller is accessible from this device (try pinging the IP)')
-          this.errorLog('  4. Verify the RainBird LNK WiFi module is properly installed and functioning')
-          this.errorLog('  5. Check if your router has "Band Steering" enabled and try disabling it')
-          this.errorLog('  6. Ensure your WiFi network is not using channel 13 (not supported by some RainBird modules)')
-          this.errorLog('  7. Close the RainBird mobile app if it\'s running (can cause connectivity conflicts)')
-        } else if (e.message?.includes('ETIMEDOUT') || e.message?.includes('timeout')) {
-          this.errorLog('Connection timeout - The controller may be slow to respond or overloaded')
-          this.errorLog('  Try restarting the RainBird controller and check your network connection')
-        } else if (e.message?.includes('EHOSTUNREACH')) {
-          this.errorLog('Host unreachable - Check your network configuration and firewall settings')
-        } else {
-          this.errorLog('Connection error - Please check your controller configuration and network settings')
-        }
-
-        this.errorLog(`Skipping device at ${device.ipaddress} and continuing with other devices...`)
+        this.errorLog(`Could not set up the RainBird controller at ${device.ipaddress}: ${e.message}`)
       }
     }))
+  }
+
+  /**
+   * Connect to a controller, and try again until it works. The library waits for one
+   * that does not answer, but gives up on an answer that it cannot use, such as when
+   * the controller is still starting after a power cut.
+   */
+  protected async untilReady(device: devicesConfig, rainbird: RainBirdService): Promise<{ metaData: ControllerMetaData, capabilities: ControllerCapabilities }> {
+    let metaData: ControllerMetaData | undefined
+    for (let failures = 1; ; failures++) {
+      try {
+        metaData ??= await rainbird.init()
+        this.debugLog(JSON.stringify(metaData))
+        return { metaData, capabilities: await this.detectControllerCapabilities(rainbird) }
+      } catch (e: any) {
+        this.errorLog(`Failed to connect to RainBird controller at ${device.ipaddress}: ${e.message}`)
+
+        if (failures === 1) {
+          // Provide specific troubleshooting guidance based on error type
+          if (e.message?.includes('ECONNREFUSED')) {
+            this.errorLog('Connection refused - Troubleshooting steps:')
+            this.errorLog('  1. Verify the RainBird controller is powered on and connected to your network')
+            this.errorLog('  2. Check that the IP address in your config matches your controller\'s actual IP')
+            this.errorLog('  3. Ensure your controller is accessible from this device (try pinging the IP)')
+            this.errorLog('  4. Verify the RainBird LNK WiFi module is properly installed and functioning')
+            this.errorLog('  5. Check if your router has "Band Steering" enabled and try disabling it')
+            this.errorLog('  6. Ensure your WiFi network is not using channel 13 (not supported by some RainBird modules)')
+            this.errorLog('  7. Close the RainBird mobile app if it\'s running (can cause connectivity conflicts)')
+          } else if (e.message?.includes('ETIMEDOUT') || e.message?.includes('timeout')) {
+            this.errorLog('Connection timeout - The controller may be slow to respond or overloaded')
+            this.errorLog('  Try restarting the RainBird controller and check your network connection')
+          } else if (e.message?.includes('EHOSTUNREACH')) {
+            this.errorLog('Host unreachable - Check your network configuration and firewall settings')
+          } else {
+            this.errorLog('Connection error - Please check your controller configuration and network settings')
+          }
+        }
+
+        const wait = retryDelayMs(failures)
+        this.errorLog(`Trying the controller at ${device.ipaddress} again in ${wait / 60_000} min. Its accessories do not work until then.`)
+        // Not a reason to keep Homebridge from stopping
+        await new Promise<void>(resolve => setTimeout(resolve, wait).unref())
+      }
+    }
   }
 
   /**

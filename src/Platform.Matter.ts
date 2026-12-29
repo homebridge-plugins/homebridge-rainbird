@@ -115,9 +115,7 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
           }
         })
 
-        const metaData = await rainbird.init()
-        this.debugLog(JSON.stringify(metaData))
-        const capabilities = await this.detectControllerCapabilities(rainbird)
+        const { metaData, capabilities } = await this.untilReady(device, rainbird)
 
         // Display device details
         this.infoLog(`Matter Mode - Model: ${metaData.model}, [Version: ${metaData.version}, Serial Number: ${metaData.serialNumber}, Zones: ${JSON.stringify(metaData.zones)}]`)
@@ -156,8 +154,7 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
         }
       } catch (e: any) {
         allOnMatter = false
-        this.errorLog(`Failed to connect to RainBird controller at ${device.ipaddress}: ${e.message}`)
-        this.errorLog(`Skipping device at ${device.ipaddress} and continuing with other devices...`)
+        this.errorLog(`Could not set up the RainBird controller at ${device.ipaddress}: ${e.message}`)
       }
     }))
 
