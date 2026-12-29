@@ -9,6 +9,7 @@
 - fix: set up the other controllers when one does not answer
 - fix(matter): refuse switch commands after a restart until the controller answers
 - fix(matter): turn the stop irrigation switch back off after it was used
+- chore(deps): dependency updates
 
 ## v3.1.12 (2026-12-27)
 
