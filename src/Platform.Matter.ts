@@ -133,8 +133,8 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
             await this.registerMatterContactSensor(device, rainbird, zoneId)
             await this.registerMatterTestZoneSwitch(device, rainbird, zoneId, capabilities.supportsTestZone)
           } else {
-            this.unregisterMatterAccessory(`${device.ipaddress}-${rainbird.model}-${zoneId}-contact-${rainbird.serialNumber}`)
-            this.unregisterMatterAccessory(`${device.ipaddress}-${rainbird.model}-test-${zoneId}-${rainbird.serialNumber}`)
+            await this.unregisterMatterAccessory(`${device.ipaddress}-${rainbird.model}-${zoneId}-contact-${rainbird.serialNumber}`)
+            await this.unregisterMatterAccessory(`${device.ipaddress}-${rainbird.model}-test-${zoneId}-${rainbird.serialNumber}`)
           }
         })
 
@@ -346,9 +346,9 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
   }
 
   /**
-   * Unregister a Matter accessory by UUID key.
+   * Unregister a Matter accessory by UUID key. Does nothing when there is none.
    */
-  private unregisterMatterAccessory(uuidKey: string): void {
+  private async unregisterMatterAccessory(uuidKey: string): Promise<void> {
     const uuid = this.matterApi.uuid.generate(uuidKey)
     const accessory = this.matterAccessories.get(uuid)
     const subscription = this.matterSubscriptions.get(uuid)
@@ -356,11 +356,12 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
     this.matterSubscriptions.delete(uuid)
 
     if (accessory) {
+      this.matterAccessories.delete(uuid)
+      this.registeredMatterUuids.delete(uuid)
+      this.wantedMatterAccessories.delete(uuid)
+      this.heldMatterSwitches.delete(uuid)
       try {
-        this.matterApi.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
-        this.matterAccessories.delete(uuid)
-        this.registeredMatterUuids.delete(uuid)
-        this.heldMatterSwitches.delete(uuid)
+        await this.matterApi.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
         this.warnLog(`Removed Matter accessory: ${accessory.displayName}`)
       } catch (e: any) {
         this.errorLog(`Failed to unregister Matter accessory: ${accessory.displayName}: ${e.message}`)
@@ -389,11 +390,12 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
   // ─── Irrigation System ───────────────────────────────────────────────────────
 
   private async registerMatterIrrigationSystem(device: devicesConfig, rainbird: RainBirdService): Promise<void> {
+    const uuidKey = `${device.ipaddress}-${rainbird.model}-${rainbird.serialNumber}`
     if (device.hide_device) {
+      await this.unregisterMatterAccessory(uuidKey)
       return
     }
 
-    const uuidKey = `${device.ipaddress}-${rainbird.model}-${rainbird.serialNumber}`
     const displayName = device.configDeviceName
       ? await this.validateAndCleanDisplayName(device.configDeviceName, 'configDeviceName', device.configDeviceName)
       : await this.validateAndCleanDisplayName(rainbird.model, 'model', rainbird.model)
@@ -450,12 +452,13 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
   // ─── Leak Sensor ─────────────────────────────────────────────────────────────
 
   private async registerMatterLeakSensor(device: devicesConfig, rainbird: RainBirdService): Promise<void> {
+    const model = 'WR2'
+    const uuidKey = `${device.ipaddress}-${model}-${rainbird.serialNumber}`
     if (device.hide_device || !device.showRainSensor) {
+      await this.unregisterMatterAccessory(uuidKey)
       return
     }
 
-    const model = 'WR2'
-    const uuidKey = `${device.ipaddress}-${model}-${rainbird.serialNumber}`
     const rawName = device.configDeviceName
       ? `${device.configDeviceName} Leak Sensor`
       : 'Leak Sensor'
@@ -491,12 +494,13 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
       && device.showZoneValve
       && (includeZones.includes(0) || includeZones.includes(zoneId))
 
+    const model = `${rainbird.model}-valve-${zoneId}`
+    const uuidKey = `${device.ipaddress}-${model}-${rainbird.serialNumber}`
     if (!shouldRegister) {
+      await this.unregisterMatterAccessory(uuidKey)
       return
     }
 
-    const model = `${rainbird.model}-valve-${zoneId}`
-    const uuidKey = `${device.ipaddress}-${model}-${rainbird.serialNumber}`
     const name = `Zone ${zoneId}`
     const rawName = device.configDeviceName
       ? `${device.configDeviceName} ${name}`
@@ -553,12 +557,13 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
   // ─── Contact Sensor ──────────────────────────────────────────────────────────
 
   private async registerMatterContactSensor(device: devicesConfig, rainbird: RainBirdService, zoneId: number): Promise<void> {
+    const model = `${rainbird.model}-${zoneId}`
+    const uuidKey = `${device.ipaddress}-${model}-contact-${rainbird.serialNumber}`
     if (device.hide_device || !device.showValveSensor) {
+      await this.unregisterMatterAccessory(uuidKey)
       return
     }
 
-    const model = `${rainbird.model}-${zoneId}`
-    const uuidKey = `${device.ipaddress}-${model}-contact-${rainbird.serialNumber}`
     const name = `Zone ${zoneId}`
     const rawName = device.configDeviceName
       ? `${device.configDeviceName} ${name}`
@@ -592,12 +597,13 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
 
   private async registerMatterProgramSwitch(device: devicesConfig, rainbird: RainBirdService, programId: string): Promise<void> {
     const showProgramSwitch = device[`showProgram${programId}Switch`]
+    const model = `${rainbird.model}-pgm-${programId}`
+    const uuidKey = `${device.ipaddress}-${model}-${rainbird.serialNumber}`
     if (device.hide_device || !showProgramSwitch) {
+      await this.unregisterMatterAccessory(uuidKey)
       return
     }
 
-    const model = `${rainbird.model}-pgm-${programId}`
-    const uuidKey = `${device.ipaddress}-${model}-${rainbird.serialNumber}`
     const name = `Program ${programId}`
     const rawName = device.configDeviceName
       ? `${device.configDeviceName} ${name}`
@@ -642,12 +648,13 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
   // ─── Stop Irrigation Switch ──────────────────────────────────────────────────
 
   private async registerMatterStopIrrigationSwitch(device: devicesConfig, rainbird: RainBirdService): Promise<void> {
+    const model = `${rainbird.model}-stop`
+    const uuidKey = `${device.ipaddress}-${model}-${rainbird.serialNumber}`
     if (device.hide_device || !device.showStopIrrigationSwitch) {
+      await this.unregisterMatterAccessory(uuidKey)
       return
     }
 
-    const model = `${rainbird.model}-stop`
-    const uuidKey = `${device.ipaddress}-${model}-${rainbird.serialNumber}`
     const rawName = device.configDeviceName
       ? `${device.configDeviceName} Stop Irrigation`
       : 'Stop Irrigation'
@@ -685,12 +692,13 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
   // ─── Delay Irrigation Switch ─────────────────────────────────────────────────
 
   private async registerMatterDelayIrrigationSwitch(device: devicesConfig, rainbird: RainBirdService): Promise<void> {
+    const model = `${rainbird.model}-delay`
+    const uuidKey = `${device.ipaddress}-${model}-${rainbird.serialNumber}`
     if (device.hide_device || !device.showDelayIrrigationSwitch) {
+      await this.unregisterMatterAccessory(uuidKey)
       return
     }
 
-    const model = `${rainbird.model}-delay`
-    const uuidKey = `${device.ipaddress}-${model}-${rainbird.serialNumber}`
     const rawName = device.configDeviceName
       ? `${device.configDeviceName} Delay Irrigation`
       : 'Delay Irrigation'
@@ -731,7 +739,10 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
   // ─── Test Zone Switch ────────────────────────────────────────────────────────
 
   private async registerMatterTestZoneSwitch(device: devicesConfig, rainbird: RainBirdService, zoneId: number, supportsTestZone: boolean): Promise<void> {
+    const model = `${rainbird.model}-test-${zoneId}`
+    const uuidKey = `${device.ipaddress}-${model}-${rainbird.serialNumber}`
     if (device.hide_device || !device.showTestZoneSwitch) {
+      await this.unregisterMatterAccessory(uuidKey)
       return
     }
 
@@ -744,8 +755,6 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
       return
     }
 
-    const model = `${rainbird.model}-test-${zoneId}`
-    const uuidKey = `${device.ipaddress}-${model}-${rainbird.serialNumber}`
     const name = `Zone ${zoneId} Test`
     const rawName = device.configDeviceName
       ? `${device.configDeviceName} ${name}`

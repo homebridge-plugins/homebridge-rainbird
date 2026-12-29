@@ -1,3 +1,9 @@
+## v3.1.15 (Pending Release)
+
+### Changed
+
+- fix(matter): remove accessories that are turned off in the settings, also with delete device
+
 ## v3.1.14 (2026-12-29)
 
 ### Changed

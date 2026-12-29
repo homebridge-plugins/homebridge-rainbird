@@ -5,6 +5,8 @@
  * functions cannot be saved, and an update does not take them. Tapping a valve
  * in Home then showed it as open while the controller was never told.
  */
+import { EventEmitter } from 'node:events'
+
 import { describe, expect, it, vi } from 'vitest'
 
 import { RainbirdMatterPlatform } from './Platform.Matter.js'
@@ -256,5 +258,100 @@ describe('a matter switch that does something once', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+/** Everything that can be turned on for a controller with one zone */
+const everything = {
+  showRainSensor: true,
+  showZoneValve: true,
+  includeZones: '',
+  showValveSensor: true,
+  showTestZoneSwitch: true,
+  showProgramASwitch: true,
+  showStopIrrigationSwitch: true,
+  showDelayIrrigationSwitch: true,
+}
+
+async function setUpController(platform: any, options: any) {
+  const controller: any = {
+    ...device,
+    ...options,
+  }
+  const rainbird: any = Object.assign(new EventEmitter(), {
+    model: 'ESP',
+    serialNumber: options.serialNumber ?? 'a1b2',
+    version: '1',
+    rainSetPointReached: false,
+    isInUse: () => false,
+    isActive: () => false,
+    isProgramRunning: () => false,
+    getIrrigationDelay: async () => 0,
+  })
+  platform.config ??= {
+    devices: [controller],
+    options: {},
+  }
+  await platform.registerMatterIrrigationSystem(controller, rainbird)
+  await platform.registerMatterLeakSensor(controller, rainbird)
+  await platform.registerMatterZoneValve(controller, rainbird, 1)
+  await platform.registerMatterContactSensor(controller, rainbird, 1)
+  await platform.registerMatterTestZoneSwitch(controller, rainbird, 1, true)
+  await platform.registerMatterProgramSwitch(controller, rainbird, 'A')
+  await platform.registerMatterStopIrrigationSwitch(controller, rainbird)
+  await platform.registerMatterDelayIrrigationSwitch(controller, rainbird)
+  return rainbird
+}
+
+/** What Homebridge hands back after a restart: everything but the handlers */
+async function savedAccessories(options: any) {
+  const { platform, matter } = makePlatform()
+  await setUpController(platform, options)
+  return [
+    ...matter.registered.values(),
+  ].map(accessory => ({ ...accessory, handlers: undefined }))
+}
+
+describe('a matter accessory that is turned off in the settings', () => {
+  const removed = (matter: any) => matter.unregisterPlatformAccessories.mock.calls.flatMap((call: any[]) => call[2].map(({ model }: any) => model))
+
+  it('is removed, and the others stay', async () => {
+    const saved = await savedAccessories(everything)
+    expect(saved).toHaveLength(8)
+    for (const [option, value, model] of [
+      ['showRainSensor', false, 'WR2'],
+      ['showZoneValve', false, 'ESP-valve-1'],
+      ['includeZones', '2', 'ESP-valve-1'],
+      ['showValveSensor', false, 'ESP-1'],
+      ['showTestZoneSwitch', false, 'ESP-test-1'],
+      ['showProgramASwitch', false, 'ESP-pgm-A'],
+      ['showStopIrrigationSwitch', false, 'ESP-stop'],
+      ['showDelayIrrigationSwitch', false, 'ESP-delay'],
+    ] as const) {
+      const { platform, matter } = makePlatform(saved)
+      await setUpController(platform, { ...everything, [option]: value })
+      expect(removed(matter), option).toEqual([model])
+      expect(platform.matterAccessories.size, option).toBe(7)
+    }
+  })
+
+  it('is removed with all others when "Delete Device" is on', async () => {
+    const saved = await savedAccessories(everything)
+    const { platform, matter } = makePlatform(saved)
+
+    await setUpController(platform, { ...everything, hide_device: true })
+
+    expect(removed(matter)).toHaveLength(8)
+    expect(platform.matterAccessories.size).toBe(0)
+    expect(matter.registerPlatformAccessories).not.toHaveBeenCalled()
+  })
+
+  it('only gives an error when Homebridge refuses to remove it', async () => {
+    const { platform, matter } = makePlatform(await savedAccessories(everything))
+    matter.unregisterPlatformAccessories.mockRejectedValue(new Error('shutting down'))
+
+    await setUpController(platform, { ...everything, hide_device: true })
+
+    expect(platform.errorLog).toHaveBeenCalledWith(expect.stringContaining('shutting down'))
   })
 })
