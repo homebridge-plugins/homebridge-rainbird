@@ -57,3 +57,8 @@ export function safeTimerMs(ms: number): number {
   }
   return Math.min(Math.floor(ms), MAX_TIMER_MS)
 }
+
+/** Some controllers report a serial number of only zeros, or none at all. That does not tell two of them apart. */
+export function hasSerialNumber(serialNumber: string | undefined): boolean {
+  return /[^0]/.test(serialNumber ?? '')
+}

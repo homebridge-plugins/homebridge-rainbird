@@ -11,8 +11,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RainbirdPlatform } from './Platform.HAP.js'
 import { RainbirdMatterPlatform } from './Platform.Matter.js'
 
-const { init } = vi.hoisted(() => ({
+const { init, serials } = vi.hoisted(() => ({
   init: vi.fn(),
+  serials: {
+    of: (address: string) => `serial-${address}`,
+  },
 }))
 
 vi.mock('rainbird', async () => {
@@ -24,13 +27,15 @@ vi.mock('rainbird', async () => {
       version = '2.9'
       zones = []
       serialNumber: string
+      address: string
       constructor(options: { address: string }) {
         super()
-        this.serialNumber = `serial-${options.address}`
+        this.serialNumber = serials.of(options.address)
+        this.address = options.address
       }
 
       init = async () => {
-        await init(this.serialNumber)
+        await init(this.serialNumber, this.address)
         return {
           model: this.model,
           version: this.version,
@@ -178,6 +183,34 @@ describe('homekit accessories when matter is on', () => {
     ], [first, second])
 
     expect(removed()).toEqual([second])
+  })
+
+  it('stay for the controller that could not be set up, also when both report only zeros as serial number', async () => {
+    vi.spyOn(serials, 'of').mockReturnValue('00000000000000')
+    const zeros = (ip: string) => {
+      const accessory = cachedHapAccessory(ip)
+      accessory.context = {
+        deviceID: '00000000000000',
+        model: 'ESP-Me',
+        device: { ipaddress: ip },
+      }
+      return accessory
+    }
+    const first = zeros('10.0.0.1')
+    const second = zeros('10.0.0.2')
+    init.mockImplementation(async (_serialNumber: string, address: string) => {
+      if (address === '10.0.0.1') {
+        throw new Error('no answer')
+      }
+    })
+
+    const platform = await start([
+      { ipaddress: '10.0.0.1' },
+      { ipaddress: '10.0.0.2' },
+    ], [first, second])
+
+    expect(removed()).toEqual([second])
+    expect(platform.accessories).toEqual([first])
   })
 
   it('stay for a controller that does not answer, until it does', async () => {

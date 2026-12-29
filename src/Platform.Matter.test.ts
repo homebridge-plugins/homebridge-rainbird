@@ -48,6 +48,7 @@ function makePlatform(cached: any[] = []) {
   Object.assign(platform, {
     api: { matter },
     matterAccessories: new Map(),
+    savedAddresses: new Set(),
     registeredMatterUuids: new Set(),
     wantedMatterAccessories: new Map(),
     matterSubscriptions: new Map(),
@@ -413,5 +414,84 @@ describe('a controller that moved to a new ip address, with matter (#613)', () =
 
     expect(matter.registered.size).toBe(16)
     expect(platform.errorLog).not.toHaveBeenCalled()
+  })
+})
+
+describe('two controllers that both report only zeros as serial number, with matter', () => {
+  const serialNumber = '00000000000000'
+  const nothing = { includeZones: '' }
+
+  /** Sets up all controllers with what the run before it left in the cache of Homebridge */
+  async function restart(devices: Record<string, any>, cached: any[] = []) {
+    const { platform, matter } = makePlatform(cached.map(accessory => ({
+      ...accessory,
+      context: { ...accessory.context },
+      handlers: undefined,
+    })))
+    const controllers = Object.entries(devices).map(([ipaddress, options]) => ({ ...options, ipaddress, serialNumber }))
+    platform.config = { devices: controllers, options: {} }
+    await Promise.all(controllers.map(controller => setUpController(platform, controller)))
+    expect(platform.errorLog).not.toHaveBeenCalled()
+    const accessories: any[] = [
+      ...platform.matterAccessories.values(),
+    ]
+    return {
+      accessories,
+      /** Id of what a controller has */
+      of: (address: string) => accessories.filter(({ context }) => context.address === address).map(({ UUID }) => UUID).sort(),
+      removed: matter.unregisterPlatformAccessories.mock.calls.flatMap((call: any[]) => call[2].map(({ UUID }: any) => UUID)).sort(),
+    }
+  }
+
+  it('lose nothing when one moved and the other one has them turned off', async () => {
+    const first = await restart({ '10.0.0.1': everything, '10.0.0.2': nothing })
+    let cached = first.accessories
+
+    // Twice, as the id of what moved still has the old address
+    for (let run = 1; run <= 2; run++) {
+      const { accessories, of, removed } = await restart({ '10.0.0.2': nothing, '10.0.0.9': everything }, cached)
+      expect(removed).toEqual([])
+      expect(of('10.0.0.9')).toEqual(first.of('10.0.0.1'))
+      expect(of('10.0.0.2')).toEqual(first.of('10.0.0.2'))
+      cached = accessories
+    }
+  })
+
+  it('still lose what is turned off after a move', async () => {
+    const first = await restart({ '10.0.0.1': everything, '10.0.0.2': everything })
+
+    const { of, removed } = await restart({ '10.0.0.2': everything, '10.0.0.9': nothing }, first.accessories)
+
+    expect(removed).toEqual(first.of('10.0.0.1').filter(uuid => uuid !== `10.0.0.1-ESP-${serialNumber}`))
+    expect(of('10.0.0.2')).toEqual(first.of('10.0.0.2'))
+  })
+
+  it('lose nothing when both moved, and do not share them', async () => {
+    const first = await restart({ '10.0.0.1': everything, '10.0.0.2': nothing })
+    // As an older version saved it
+    let cached = first.accessories.map(accessory => ({
+      ...accessory,
+      context: { ...accessory.context, address: undefined },
+    }))
+
+    for (let run = 1; run <= 2; run++) {
+      const { accessories, of, removed } = await restart({ '10.0.1.2': nothing, '10.0.1.1': everything }, cached)
+      expect(removed).toEqual([])
+      expect(of('10.0.1.1')).toHaveLength(8)
+      expect(of('10.0.1.2')).toHaveLength(1)
+      expect([
+        ...of('10.0.1.1'),
+        ...of('10.0.1.2'),
+      ].sort()).toEqual(first.accessories.map(({ UUID }) => UUID).sort())
+      cached = accessories
+    }
+  })
+
+  it('lose what is turned off, also for a single controller that moved', async () => {
+    const first = await restart({ '10.0.0.1': everything })
+
+    const { removed } = await restart({ '10.0.0.9': nothing }, first.accessories)
+
+    expect(removed).toHaveLength(7)
   })
 })

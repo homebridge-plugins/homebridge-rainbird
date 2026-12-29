@@ -19,6 +19,7 @@ import { StopIrrigationSwitch } from './devices/StopIrrigationSwitch.js'
 import { TestZoneSwitch } from './devices/TestZoneSwitch.js'
 import { ZoneValve } from './devices/ZoneValve.js'
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js'
+import { hasSerialNumber } from './utils.js'
 
 interface ControllerCapabilities {
   supportsControllerFirmwareVersion: boolean
@@ -48,6 +49,8 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
   public accessories: PlatformAccessory[]
   private readonly handlers: object[] = []
   private readonly controllerCapabilities = new Map<string, ControllerCapabilities>()
+  /** The controller addresses that the restored accessories were last used for */
+  protected readonly savedAddresses: Set<string | undefined> = new Set()
   public readonly api: API
   public readonly log: Logging
   protected readonly hap: HAP
@@ -133,6 +136,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
 
     // add the restored accessory to the accessories cache so we can track if it has already been registered
     this.accessories.push(accessory)
+    this.savedAddresses.add(accessory.context?.device?.ipaddress)
   }
 
   /**
@@ -162,10 +166,63 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
    * address, so a controller that moves to a new address gets a new id, and the
    * Home app would get a second copy without its rooms or automations (#613).
    * So fall back to the cached accessory with the same serial number and model.
+   * One that is not wanted will be removed, so then it has to be certain.
    */
-  findCachedAccessory(uuid: string, serialNumber: string, model: string): PlatformAccessory | undefined {
-    return this.accessories.find(accessory => accessory.UUID === uuid)
-      ?? this.accessories.find(accessory => accessory.context?.deviceID === serialNumber && accessory.context?.model === model)
+  findCachedAccessory(uuid: string, device: devicesConfig, rainbird: RainBirdService, model: string, wanted: boolean): PlatformAccessory | undefined {
+    const find = (answer: 'yes' | 'maybe') => this.accessories.find(accessory =>
+      accessory.context?.model === model && this.isAccessoryOf(accessory, device, rainbird) === answer)
+    const certain = this.accessories.find(accessory => accessory.UUID === uuid) ?? find('yes')
+    if (certain || !wanted) {
+      return certain
+    }
+    const moved = find('maybe')
+    if (moved) {
+      moved.context.device = device // at once, so that the other controller does not take it as well
+    }
+    return moved
+  }
+
+  /** Whether a HomeKit accessory belongs to a controller */
+  protected isAccessoryOf(accessory: PlatformAccessory, device: devicesConfig, rainbird: RainBirdService): 'yes' | 'maybe' | 'no' {
+    const { deviceID, model, device: savedDevice } = accessory.context ?? {}
+    return this.belongsTo(device, rainbird.serialNumber, {
+      uuid: accessory.UUID,
+      serialNumber: deviceID,
+      address: savedDevice?.ipaddress,
+    }, address => this.api.hap.uuid.generate(`${address}-${model}-${rainbird.serialNumber}`))
+  }
+
+  /**
+   * Whether something that was saved belongs to a controller. The serial number says
+   * so, but not all controllers have one. Then the addresses decide: a controller
+   * that has nothing saved for its address can be one that moved. It is only 'maybe'
+   * when another controller can have moved as well.
+   */
+  protected belongsTo(
+    device: devicesConfig,
+    serialNumber: string,
+    saved: { uuid: string, serialNumber?: string, address?: string },
+    uuidFor: (address?: string) => string,
+  ): 'yes' | 'maybe' | 'no' {
+    if (saved.serialNumber !== serialNumber) {
+      return 'no'
+    }
+    if (hasSerialNumber(serialNumber) || saved.uuid === uuidFor(device.ipaddress)) {
+      return 'yes'
+    }
+    const others = this.config.devices!.map(({ ipaddress }) => ipaddress).filter(address => address !== device.ipaddress)
+    if (others.some(address => saved.uuid === uuidFor(address) || saved.address === address)) {
+      return 'no'
+    }
+    if (!others.length || saved.address === device.ipaddress) {
+      return 'yes'
+    }
+    if (this.savedAddresses.has(device.ipaddress)) {
+      return 'no'
+    }
+    return others.every(address => this.savedAddresses.has(address))
+      ? 'yes'
+      : 'maybe'
   }
 
   private registerHandler<T extends object>(handler: T): T {
@@ -401,7 +458,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
     const uuid = this.api.hap.uuid.generate(`${device.ipaddress}-${rainbird!.model}-${rainbird!.serialNumber}`)
     // see if an accessory with the same uuid has already been registered and restored from
     // the cached devices we stored in the `configureAccessory` method above
-    const existingAccessory = this.findCachedAccessory(uuid, rainbird!.serialNumber, rainbird!.model)
+    const existingAccessory = this.findCachedAccessory(uuid, device, rainbird, rainbird!.model, !device.hide_device)
 
     if (existingAccessory) {
       // the accessory already exists
@@ -466,11 +523,12 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
     const uuid = this.api.hap.uuid.generate(`${device.ipaddress}-${model}-${rainbird!.serialNumber}`)
     // see if an accessory with the same uuid has already been registered and restored from
     // the cached devices we stored in the `configureAccessory` method above
-    const existingAccessory = this.findCachedAccessory(uuid, rainbird!.serialNumber, model)
+    const wanted = !device.hide_device && !!device.showRainSensor
+    const existingAccessory = this.findCachedAccessory(uuid, device, rainbird, model, wanted)
 
     if (existingAccessory) {
       // the accessory already exists
-      if (!device.hide_device && device.showRainSensor) {
+      if (wanted) {
         this.infoLog(`Restoring existing accessory from cache: ${existingAccessory.displayName}`)
 
         // if you need to update the accessory.context then you should run `api.updatePlatformAccessories`. eg.:
@@ -489,7 +547,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
       } else {
         this.unregisterPlatformAccessories(existingAccessory)
       }
-    } else if (!device.hide_device && device.showRainSensor) {
+    } else if (wanted) {
       // the accessory does not yet exist, so we need to create it
       this.infoLog(`Adding new accessory: ${model}`)
 
@@ -538,17 +596,17 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
     const valveConfigName = device.configDeviceName
       ? `${device.configDeviceName} ${name}`
       : 'Valve'
-    // see if an accessory with the same uuid has already been registered and restored from
-    // the cached devices we stored in the `configureAccessory` method above
-    const existingAccessory = this.findCachedAccessory(uuid, rainbird!.serialNumber, model)
-
-    const irrigationUuid = this.api.hap.uuid.generate(`${device.ipaddress}-${rainbird!.model}-${rainbird!.serialNumber}`)
-    const irrigationAccessory = this.findCachedAccessory(irrigationUuid, rainbird!.serialNumber, rainbird!.model)
-
     const includeZones = device.includeZones!.split(',').map(Number)
     const registerZoneValve = !device.hide_device
-      && device.showZoneValve
+      && !!device.showZoneValve
       && (includeZones.includes(0) || includeZones.includes(zoneId))
+
+    // see if an accessory with the same uuid has already been registered and restored from
+    // the cached devices we stored in the `configureAccessory` method above
+    const existingAccessory = this.findCachedAccessory(uuid, device, rainbird, model, registerZoneValve)
+
+    const irrigationUuid = this.api.hap.uuid.generate(`${device.ipaddress}-${rainbird!.model}-${rainbird!.serialNumber}`)
+    const irrigationAccessory = this.findCachedAccessory(irrigationUuid, device, rainbird, rainbird!.model, true)
 
     if (existingAccessory) {
       // the accessory already exists
@@ -607,7 +665,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
   removeZoneValve(device: devicesConfig, rainbird: RainBirdService, zoneId: number): void {
     const model = `${rainbird!.model}-valve-${zoneId}`
     const uuid = this.api.hap.uuid.generate(`${device.ipaddress}-${model}-${rainbird!.serialNumber}`)
-    const cached = this.findCachedAccessory(uuid, rainbird!.serialNumber, model)
+    const cached = this.findCachedAccessory(uuid, device, rainbird, model, false)
     const index = cached
       ? this.accessories.indexOf(cached)
       : -1
@@ -626,11 +684,12 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
       : 'Contact Sensor'
     // see if an accessory with the same uuid has already been registered and restored from
     // the cached devices we stored in the `configureAccessory` method above
-    const existingAccessory = this.findCachedAccessory(uuid, rainbird!.serialNumber, model)
+    const wanted = !device.hide_device && !!device.showValveSensor
+    const existingAccessory = this.findCachedAccessory(uuid, device, rainbird, model, wanted)
 
     if (existingAccessory) {
       // the accessory already exists
-      if (!device.hide_device && device.showValveSensor) {
+      if (wanted) {
         this.infoLog(`Restoring existing accessory from cache: ${existingAccessory.displayName}`)
 
         // if you need to update the accessory.context then you should run `api.updatePlatformAccessories`. eg.:
@@ -650,7 +709,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
       } else {
         this.unregisterPlatformAccessories(existingAccessory)
       }
-    } else if (!device.hide_device && device.showValveSensor) {
+    } else if (wanted) {
       // the accessory does not yet exist, so we need to create it
       this.infoLog(`Adding new accessory: ${model}`)
 
@@ -685,7 +744,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
   removeContactSensor(device: devicesConfig, rainbird: RainBirdService, zoneId: number): void {
     const model = `${rainbird!.model}-${zoneId}`
     const uuid = this.api.hap.uuid.generate(`${device.ipaddress}-${model}-${rainbird!.serialNumber}`)
-    const cached = this.findCachedAccessory(uuid, rainbird!.serialNumber, model)
+    const cached = this.findCachedAccessory(uuid, device, rainbird, model, false)
     const index = cached
       ? this.accessories.indexOf(cached)
       : -1
@@ -702,10 +761,11 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
     const testSwitchConfigName = device.configDeviceName
       ? `${device.configDeviceName} ${name}`
       : 'Test Zone Switch'
-    const existingAccessory = this.findCachedAccessory(uuid, rainbird!.serialNumber, model)
+    const wanted = !device.hide_device && !!device.showTestZoneSwitch && supportsTestZone
+    const existingAccessory = this.findCachedAccessory(uuid, device, rainbird, model, wanted)
 
     if (existingAccessory) {
-      if (!device.hide_device && device.showTestZoneSwitch && supportsTestZone) {
+      if (wanted) {
         this.infoLog(`Restoring existing accessory from cache: ${existingAccessory.displayName}`)
         existingAccessory.displayName = testSwitchConfigName
           ? await this.validateAndCleanDisplayName(testSwitchConfigName, `configDeviceName ${name}`, testSwitchConfigName)
@@ -721,7 +781,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
       } else {
         this.unregisterPlatformAccessories(existingAccessory)
       }
-    } else if (!device.hide_device && device.showTestZoneSwitch && supportsTestZone) {
+    } else if (wanted) {
       this.infoLog(`Adding new accessory: ${model}`)
       const accessory = this.createPlatformAccessory(model, uuid)
       accessory.displayName = testSwitchConfigName
@@ -750,7 +810,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
   removeTestZoneSwitch(device: devicesConfig, rainbird: RainBirdService, zoneId: number): void {
     const model = `${rainbird!.model}-test-${zoneId}`
     const uuid = this.api.hap.uuid.generate(`${device.ipaddress}-${model}-${rainbird!.serialNumber}`)
-    const cached = this.findCachedAccessory(uuid, rainbird!.serialNumber, model)
+    const cached = this.findCachedAccessory(uuid, device, rainbird, model, false)
     const index = cached
       ? this.accessories.indexOf(cached)
       : -1
@@ -769,12 +829,13 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
       : 'Program Switch'
     // see if an accessory with the same uuid has already been registered and restored from
     // the cached devices we stored in the `configureAccessory` method above
-    const existingAccessory = this.findCachedAccessory(uuid, rainbird!.serialNumber, model)
     const showProgramSwitch = device[`showProgram${programId}Switch`]
+    const wanted = !device.hide_device && !!showProgramSwitch
+    const existingAccessory = this.findCachedAccessory(uuid, device, rainbird, model, wanted)
 
     if (existingAccessory) {
       // the accessory already exists
-      if (!device.hide_device && showProgramSwitch) {
+      if (wanted) {
         this.infoLog(`Restoring existing accessory from cache: ${existingAccessory.displayName}`)
 
         // if you need to update the accessory.context then you should run `api.updatePlatformAccessories`. eg.:
@@ -794,7 +855,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
       } else {
         this.unregisterPlatformAccessories(existingAccessory)
       }
-    } else if (!device.hide_device && showProgramSwitch) {
+    } else if (wanted) {
       // the accessory does not yet exist, so we need to create it
       this.infoLog(`Adding new accessory: ${model}`)
 
@@ -836,11 +897,12 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
       : 'Stop Switch'
     // see if an accessory with the same uuid has already been registered and restored from
     // the cached devices we stored in the `configureAccessory` method above
-    const existingAccessory = this.findCachedAccessory(uuid, rainbird!.serialNumber, model)
+    const wanted = !device.hide_device && !!device.showStopIrrigationSwitch
+    const existingAccessory = this.findCachedAccessory(uuid, device, rainbird, model, wanted)
 
     if (existingAccessory) {
       // the accessory already exists
-      if (!device.hide_device && device.showStopIrrigationSwitch) {
+      if (wanted) {
         this.infoLog(`Restoring existing accessory from cache: ${existingAccessory.displayName}`)
 
         // if you need to update the accessory.context then you should run `api.updatePlatformAccessories`. eg.:
@@ -859,7 +921,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
       } else {
         this.unregisterPlatformAccessories(existingAccessory)
       }
-    } else if (!device.hide_device && device.showStopIrrigationSwitch) {
+    } else if (wanted) {
       // the accessory does not yet exist, so we need to create it
       this.infoLog(`Adding new accessory: ${model}`)
 
@@ -900,11 +962,12 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
       : 'Delay Switch'
     // see if an accessory with the same uuid has already been registered and restored from
     // the cached devices we stored in the `configureAccessory` method above
-    const existingAccessory = this.findCachedAccessory(uuid, rainbird!.serialNumber, model)
+    const wanted = !device.hide_device && !!device.showDelayIrrigationSwitch
+    const existingAccessory = this.findCachedAccessory(uuid, device, rainbird, model, wanted)
 
     if (existingAccessory) {
       // the accessory already exists
-      if (!device.hide_device && device.showDelayIrrigationSwitch) {
+      if (wanted) {
         this.infoLog(`Restoring existing accessory from cache: ${existingAccessory.displayName}`)
 
         // if you need to update the accessory.context then you should run `api.updatePlatformAccessories`. eg.:
@@ -923,7 +986,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
       } else {
         this.unregisterPlatformAccessories(existingAccessory)
       }
-    } else if (!device.hide_device && device.showDelayIrrigationSwitch) {
+    } else if (wanted) {
       // the accessory does not yet exist, so we need to create it
       this.infoLog(`Adding new accessory: ${model}`)
 

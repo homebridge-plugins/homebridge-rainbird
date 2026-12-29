@@ -86,7 +86,7 @@ describe('a controller that moved to a new ip address (#613)', () => {
     }
     const platform = makePlatform([other])
 
-    expect(platform.findCachedAccessory(uuidFor('10.0.0.5', model), serialNumber, model)).toBeUndefined()
+    expect(platform.findCachedAccessory(uuidFor('10.0.0.5', model), { ipaddress: '10.0.0.5' }, rainbird, model, true)).toBeUndefined()
   })
 
   it('removes a hidden zone even when it was cached under the old address', () => {

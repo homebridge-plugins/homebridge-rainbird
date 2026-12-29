@@ -3,6 +3,7 @@
 ### Changed
 
 - chore(deps): update the antfu eslint config to v11
+- fix: keep the accessories of two controllers apart when they report no serial number
 
 ## v3.1.16 (2026-12-29)
 

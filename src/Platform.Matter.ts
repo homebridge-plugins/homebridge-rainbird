@@ -50,6 +50,12 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
   configureMatterAccessory(accessory: any): void {
     this.debugLog(`Loading cached Matter accessory: ${accessory.displayName}`)
     this.matterAccessories.set(accessory.UUID, accessory)
+    this.savedAddresses.add(this.savedMatterAddress(accessory))
+  }
+
+  /** The address of the controller that a Matter accessory was last used for. Older versions only saved the first one. */
+  private savedMatterAddress({ model, context }: any): string | undefined {
+    return context?.address ?? context?.deviceId?.slice(0, context.deviceId.lastIndexOf(`-${model}`))
   }
 
   /**
@@ -133,13 +139,13 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
             await this.registerMatterContactSensor(device, rainbird, zoneId)
             await this.registerMatterTestZoneSwitch(device, rainbird, zoneId, capabilities.supportsTestZone)
           } else {
-            await this.unregisterMatterAccessory(this.findMatterKey(device, rainbird, `${rainbird.model}-${zoneId}`, '-contact'))
-            await this.unregisterMatterAccessory(this.findMatterKey(device, rainbird, `${rainbird.model}-test-${zoneId}`))
+            await this.unregisterMatterAccessory(this.findMatterKey(device, rainbird, `${rainbird.model}-${zoneId}`, false, '-contact'))
+            await this.unregisterMatterAccessory(this.findMatterKey(device, rainbird, `${rainbird.model}-test-${zoneId}`, false))
           }
         })
 
         if (await this.isControllerOnMatter(device)) {
-          this.removeHapAccessories(this.accessories.filter(accessory => accessory.context.deviceID === rainbird.serialNumber))
+          this.removeHapAccessories(this.accessories.filter(accessory => this.isAccessoryOf(accessory, device, rainbird) === 'yes'))
         } else {
           allOnMatter = false
         }
@@ -251,20 +257,30 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
    * address of the controller, so after a move to a new address the key would be
    * new too, and controllers would see a new device without its room (#613). So
    * keep the key of the cached accessory with the same serial number and model.
+   * One that is not wanted will be removed, so then it has to be certain.
    */
-  private findMatterKey(device: devicesConfig, rainbird: RainBirdService, model: string, type = ''): string {
-    const uuidKey = `${device.ipaddress}-${model}${type}-${rainbird.serialNumber}`
+  private findMatterKey(device: devicesConfig, rainbird: RainBirdService, model: string, wanted: boolean, type = ''): string {
+    const keyFor = (address?: string) => `${address}-${model}${type}-${rainbird.serialNumber}`
+    const uuidKey = keyFor(device.ipaddress)
     if (this.matterAccessories.has(this.matterApi.uuid.generate(uuidKey))) {
       return uuidKey
     }
-    // Some controllers report a serial number of only zeros, so that alone does not
-    // tell two of them apart. Leave what was made for another address in the config
-    const hasSerialNumber = /[^0]/.test(rainbird.serialNumber)
-    const moved = [
+    const find = (answer: 'yes' | 'maybe') => [
       ...this.matterAccessories.values(),
-    ].find(({ serialNumber, model: cachedModel, context }) =>
-      context?.deviceId && serialNumber === rainbird.serialNumber && cachedModel === model
-      && (hasSerialNumber || !this.config.devices!.some(({ ipaddress }) => context.deviceId.startsWith(`${ipaddress}-`))))
+    ].find(accessory => accessory.context?.deviceId && accessory.model === model
+      && this.belongsTo(device, rainbird.serialNumber, {
+        uuid: accessory.UUID,
+        serialNumber: accessory.serialNumber,
+        address: this.savedMatterAddress(accessory),
+      }, address => this.matterApi.uuid.generate(keyFor(address))) === answer)
+    const certain = find('yes')
+    if (certain || !wanted) {
+      return certain?.context.deviceId ?? uuidKey
+    }
+    const moved = find('maybe')
+    if (moved) {
+      moved.context.address = device.ipaddress // at once, so that the other controller does not take it as well
+    }
     return moved?.context.deviceId ?? uuidKey
   }
 
@@ -298,6 +314,7 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
       const freshDef = buildAccessory()
       this.wantedMatterAccessories.set(uuid, { device, cluster: Object.keys(freshDef.clusters)[0] })
       freshDef.displayName = this.clampMatterDisplayName(freshDef.displayName)
+      freshDef.context = { ...freshDef.context, address: device.ipaddress }
       const existing = this.matterAccessories.get(uuid)
 
       if (existing && !this.registeredMatterUuids.has(uuid)) {
@@ -412,7 +429,7 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
   // ─── Irrigation System ───────────────────────────────────────────────────────
 
   private async registerMatterIrrigationSystem(device: devicesConfig, rainbird: RainBirdService): Promise<void> {
-    const uuidKey = this.findMatterKey(device, rainbird, rainbird.model)
+    const uuidKey = this.findMatterKey(device, rainbird, rainbird.model, !device.hide_device)
     if (device.hide_device) {
       await this.unregisterMatterAccessory(uuidKey)
       return
@@ -475,8 +492,9 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
 
   private async registerMatterLeakSensor(device: devicesConfig, rainbird: RainBirdService): Promise<void> {
     const model = 'WR2'
-    const uuidKey = this.findMatterKey(device, rainbird, model)
-    if (device.hide_device || !device.showRainSensor) {
+    const wanted = !device.hide_device && !!device.showRainSensor
+    const uuidKey = this.findMatterKey(device, rainbird, model, wanted)
+    if (!wanted) {
       await this.unregisterMatterAccessory(uuidKey)
       return
     }
@@ -513,11 +531,11 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
   private async registerMatterZoneValve(device: devicesConfig, rainbird: RainBirdService, zoneId: number): Promise<void> {
     const includeZones = device.includeZones!.split(',').map(Number)
     const shouldRegister = !device.hide_device
-      && device.showZoneValve
+      && !!device.showZoneValve
       && (includeZones.includes(0) || includeZones.includes(zoneId))
 
     const model = `${rainbird.model}-valve-${zoneId}`
-    const uuidKey = this.findMatterKey(device, rainbird, model)
+    const uuidKey = this.findMatterKey(device, rainbird, model, shouldRegister)
     if (!shouldRegister) {
       await this.unregisterMatterAccessory(uuidKey)
       return
@@ -580,8 +598,9 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
 
   private async registerMatterContactSensor(device: devicesConfig, rainbird: RainBirdService, zoneId: number): Promise<void> {
     const model = `${rainbird.model}-${zoneId}`
-    const uuidKey = this.findMatterKey(device, rainbird, model, '-contact')
-    if (device.hide_device || !device.showValveSensor) {
+    const wanted = !device.hide_device && !!device.showValveSensor
+    const uuidKey = this.findMatterKey(device, rainbird, model, wanted, '-contact')
+    if (!wanted) {
       await this.unregisterMatterAccessory(uuidKey)
       return
     }
@@ -620,8 +639,9 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
   private async registerMatterProgramSwitch(device: devicesConfig, rainbird: RainBirdService, programId: string): Promise<void> {
     const showProgramSwitch = device[`showProgram${programId}Switch`]
     const model = `${rainbird.model}-pgm-${programId}`
-    const uuidKey = this.findMatterKey(device, rainbird, model)
-    if (device.hide_device || !showProgramSwitch) {
+    const wanted = !device.hide_device && !!showProgramSwitch
+    const uuidKey = this.findMatterKey(device, rainbird, model, wanted)
+    if (!wanted) {
       await this.unregisterMatterAccessory(uuidKey)
       return
     }
@@ -671,8 +691,9 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
 
   private async registerMatterStopIrrigationSwitch(device: devicesConfig, rainbird: RainBirdService): Promise<void> {
     const model = `${rainbird.model}-stop`
-    const uuidKey = this.findMatterKey(device, rainbird, model)
-    if (device.hide_device || !device.showStopIrrigationSwitch) {
+    const wanted = !device.hide_device && !!device.showStopIrrigationSwitch
+    const uuidKey = this.findMatterKey(device, rainbird, model, wanted)
+    if (!wanted) {
       await this.unregisterMatterAccessory(uuidKey)
       return
     }
@@ -715,8 +736,9 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
 
   private async registerMatterDelayIrrigationSwitch(device: devicesConfig, rainbird: RainBirdService): Promise<void> {
     const model = `${rainbird.model}-delay`
-    const uuidKey = this.findMatterKey(device, rainbird, model)
-    if (device.hide_device || !device.showDelayIrrigationSwitch) {
+    const wanted = !device.hide_device && !!device.showDelayIrrigationSwitch
+    const uuidKey = this.findMatterKey(device, rainbird, model, wanted)
+    if (!wanted) {
       await this.unregisterMatterAccessory(uuidKey)
       return
     }
@@ -762,8 +784,9 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
 
   private async registerMatterTestZoneSwitch(device: devicesConfig, rainbird: RainBirdService, zoneId: number, supportsTestZone: boolean): Promise<void> {
     const model = `${rainbird.model}-test-${zoneId}`
-    const uuidKey = this.findMatterKey(device, rainbird, model)
-    if (device.hide_device || !device.showTestZoneSwitch) {
+    const wanted = !device.hide_device && !!device.showTestZoneSwitch
+    const uuidKey = this.findMatterKey(device, rainbird, model, wanted)
+    if (!wanted) {
       await this.unregisterMatterAccessory(uuidKey)
       return
     }
