@@ -295,10 +295,10 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
   /**
    * This method is used to discover the your location and devices.
    */
-  protected async discoverDevices(devices: devicesConfig[] = this.config.devices!): Promise<void> {
+  protected async discoverDevices(): Promise<void> {
     // Side by side: the library waits until a controller answers, and one that is
     // offline must not keep the others from being set up
-    await Promise.all(devices.map(async (device) => {
+    await Promise.all(this.config.devices!.map(async (device) => {
       try {
         const rainbird = new RainBirdService({
           address: device.ipaddress!,

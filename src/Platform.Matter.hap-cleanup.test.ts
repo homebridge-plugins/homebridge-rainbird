@@ -225,13 +225,13 @@ describe('homekit accessories when matter is on', () => {
 
     await start([
       { ipaddress: '10.0.0.1' },
+      { ipaddress: '10.0.0.2', external: true },
     ], [
       cachedHapAccessory('10.0.0.1'),
     ])
 
-    expect(discoverHap).toHaveBeenCalledWith([
-      expect.objectContaining({ ipaddress: '10.0.0.1' }),
-    ])
+    // Also the external one, as Homebridge does not publish it with Matter
+    expect(discoverHap).toHaveBeenCalledWith()
     expect(matter.registerPlatformAccessories).not.toHaveBeenCalled()
     expect(removed()).toEqual([])
   })

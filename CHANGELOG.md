@@ -1,3 +1,9 @@
+## v3.1.14 (Pending Release)
+
+### Changed
+
+- fix(matter): keep external controllers in homekit when matter is on for external accessories only
+
 ## v3.1.13 (2026-12-29)
 
 ### Changed

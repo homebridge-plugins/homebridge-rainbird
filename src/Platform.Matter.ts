@@ -63,101 +63,95 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
     }
 
     // With Matter on for external accessories only, Homebridge drops all others
-    // without an error, so those controllers stay in HomeKit
-    let devices = this.config.devices!
-    let hapControllers: Promise<void> | undefined
-    const externalsOnly = this.api.isMatterExternalsOnly?.() === true
-    if (externalsOnly) {
-      this.warnLog('Matter is on for external accessories only on this bridge. Using HAP for the controllers that are not external.')
-      hapControllers = super.discoverDevices(devices.filter(device => !device.external))
-      devices = devices.filter(device => device.external)
-    } else {
-      await this.holdRestoredMatterAccessories()
+    // without an error. It only publishes a robot vacuum on its own, so also a
+    // controller with "External Accessory" on is dropped. All stay in HomeKit
+    if (this.api.isMatterExternalsOnly?.() === true) {
+      this.warnLog('Matter is on for external accessories only on this bridge. Using HAP for all controllers.')
+      return super.discoverDevices()
     }
+
+    await this.holdRestoredMatterAccessories()
 
     let allOnMatter = true
     // Side by side: the library waits until a controller answers, and one that is
     // offline must not keep the others from being set up
-    await Promise.all([
-      hapControllers,
-      ...devices.map(async (device) => {
-        try {
-          const { RainBirdService: RainBirdServiceCtor } = await import('rainbird')
-          const rainbird = new RainBirdServiceCtor({
-            address: device.ipaddress!,
-            password: device.password!,
-            refreshRate: this.config.options!.refreshRate,
-            showRequestResponse: device.showRequestResponse!,
-            syncTime: device.syncTime!,
-          })
+    await Promise.all(this.config.devices!.map(async (device) => {
+      try {
+        const { RainBirdService: RainBirdServiceCtor } = await import('rainbird')
+        const rainbird = new RainBirdServiceCtor({
+          address: device.ipaddress!,
+          password: device.password!,
+          refreshRate: this.config.options!.refreshRate,
+          showRequestResponse: device.showRequestResponse!,
+          syncTime: device.syncTime!,
+        })
 
-          // Listen for log events
-          rainbird.on('log', (log) => {
-            switch (log.level) {
-              case LogLevel.ERROR:
-                this.errorLog(`From Rainbird Library: ${log.message}`)
-                break
-              case LogLevel.WARN:
-                this.warnLog(`From Rainbird Library: ${log.message}`)
-                break
-              case LogLevel.DEBUG:
-                this.debugLog(`From Rainbird Library: ${log.message}`)
-                break
-              case LogLevel.INFO:
-              default:
-                this.infoLog(`From Rainbird Library: ${log.message}`)
-            }
-          })
+        // Listen for log events
+        rainbird.on('log', (log) => {
+          switch (log.level) {
+            case LogLevel.ERROR:
+              this.errorLog(`From Rainbird Library: ${log.message}`)
+              break
+            case LogLevel.WARN:
+              this.warnLog(`From Rainbird Library: ${log.message}`)
+              break
+            case LogLevel.DEBUG:
+              this.debugLog(`From Rainbird Library: ${log.message}`)
+              break
+            case LogLevel.INFO:
+            default:
+              this.infoLog(`From Rainbird Library: ${log.message}`)
+          }
+        })
 
-          const metaData = await rainbird.init()
-          this.debugLog(JSON.stringify(metaData))
-          const capabilities = await this.detectControllerCapabilities(rainbird)
+        const metaData = await rainbird.init()
+        this.debugLog(JSON.stringify(metaData))
+        const capabilities = await this.detectControllerCapabilities(rainbird)
 
-          // Display device details
-          this.infoLog(`Matter Mode - Model: ${metaData.model}, [Version: ${metaData.version}, Serial Number: ${metaData.serialNumber}, Zones: ${JSON.stringify(metaData.zones)}]`)
+        // Display device details
+        this.infoLog(`Matter Mode - Model: ${metaData.model}, [Version: ${metaData.version}, Serial Number: ${metaData.serialNumber}, Zones: ${JSON.stringify(metaData.zones)}]`)
 
-          await this.registerMatterIrrigationSystem(device, rainbird)
-          await this.registerMatterLeakSensor(device, rainbird)
+        await this.registerMatterIrrigationSystem(device, rainbird)
+        await this.registerMatterLeakSensor(device, rainbird)
 
-          for (const zoneId of metaData.zones) {
-            await this.registerMatterZoneValve(device, rainbird, zoneId)
+        for (const zoneId of metaData.zones) {
+          await this.registerMatterZoneValve(device, rainbird, zoneId)
+          await this.registerMatterContactSensor(device, rainbird, zoneId)
+          await this.registerMatterTestZoneSwitch(device, rainbird, zoneId, capabilities.supportsTestZone)
+        }
+
+        for (const programId of ['A', 'B', 'C', 'D']) {
+          await this.registerMatterProgramSwitch(device, rainbird, programId)
+        }
+
+        await this.registerMatterStopIrrigationSwitch(device, rainbird)
+        await this.registerMatterDelayIrrigationSwitch(device, rainbird)
+
+        // Handle zone enable/disable
+        rainbird.on('zone_enable', async (zoneId, enabled) => {
+          if (enabled) {
             await this.registerMatterContactSensor(device, rainbird, zoneId)
             await this.registerMatterTestZoneSwitch(device, rainbird, zoneId, capabilities.supportsTestZone)
-          }
-
-          for (const programId of ['A', 'B', 'C', 'D']) {
-            await this.registerMatterProgramSwitch(device, rainbird, programId)
-          }
-
-          await this.registerMatterStopIrrigationSwitch(device, rainbird)
-          await this.registerMatterDelayIrrigationSwitch(device, rainbird)
-
-          // Handle zone enable/disable
-          rainbird.on('zone_enable', async (zoneId, enabled) => {
-            if (enabled) {
-              await this.registerMatterContactSensor(device, rainbird, zoneId)
-              await this.registerMatterTestZoneSwitch(device, rainbird, zoneId, capabilities.supportsTestZone)
-            } else {
-              this.unregisterMatterAccessory(`${device.ipaddress}-${rainbird.model}-${zoneId}-contact-${rainbird.serialNumber}`)
-              this.unregisterMatterAccessory(`${device.ipaddress}-${rainbird.model}-test-${zoneId}-${rainbird.serialNumber}`)
-            }
-          })
-
-          if (await this.isControllerOnMatter(device)) {
-            this.removeHapAccessories(this.accessories.filter(accessory => accessory.context.deviceID === rainbird.serialNumber))
           } else {
-            allOnMatter = false
+            this.unregisterMatterAccessory(`${device.ipaddress}-${rainbird.model}-${zoneId}-contact-${rainbird.serialNumber}`)
+            this.unregisterMatterAccessory(`${device.ipaddress}-${rainbird.model}-test-${zoneId}-${rainbird.serialNumber}`)
           }
-        } catch (e: any) {
+        })
+
+        if (await this.isControllerOnMatter(device)) {
+          this.removeHapAccessories(this.accessories.filter(accessory => accessory.context.deviceID === rainbird.serialNumber))
+        } else {
           allOnMatter = false
-          this.errorLog(`Failed to connect to RainBird controller at ${device.ipaddress}: ${e.message}`)
-          this.errorLog(`Skipping device at ${device.ipaddress} and continuing with other devices...`)
         }
-      }),
-    ])
+      } catch (e: any) {
+        allOnMatter = false
+        this.errorLog(`Failed to connect to RainBird controller at ${device.ipaddress}: ${e.message}`)
+        this.errorLog(`Skipping device at ${device.ipaddress} and continuing with other devices...`)
+      }
+    }))
 
     // What is left belongs to a controller that is no longer in the config
-    if (allOnMatter && !externalsOnly) {
+    if (allOnMatter) {
       this.removeHapAccessories(this.accessories)
     }
   }
