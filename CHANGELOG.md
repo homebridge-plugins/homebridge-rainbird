@@ -8,6 +8,7 @@
 - fix(matter): show a valve as closed again when its zone did not start
 - fix: do not show the delay switch as off when the delay is not known, and update it in matter
 - fix: do not show the delay switch as changed when the command did not reach the controller
+- fix: do not stop homebridge when an accessory cannot be made, and still make the others
 
 ## v3.1.16 (2026-12-29)
 

@@ -139,7 +139,7 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
         await this.registerMatterDelayIrrigationSwitch(device, rainbird)
 
         // Handle zone enable/disable
-        rainbird.on('zone_enable', async (zoneId, enabled) => {
+        rainbird.on('zone_enable', (zoneId, enabled) => void this.runStep(device, async () => {
           if (enabled) {
             await this.registerMatterContactSensor(device, rainbird, zoneId)
             await this.registerMatterTestZoneSwitch(device, rainbird, zoneId, capabilities.supportsTestZone)
@@ -147,7 +147,7 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
             await this.unregisterMatterAccessory(this.findMatterKey(device, rainbird, `${rainbird.model}-${zoneId}`, false, '-contact'))
             await this.unregisterMatterAccessory(this.findMatterKey(device, rainbird, `${rainbird.model}-test-${zoneId}`, false))
           }
-        })
+        }))
 
         if (await this.isControllerOnMatter(device)) {
           this.removeHapAccessories(this.accessories.filter(accessory => this.isAccessoryOf(accessory, device, rainbird) === 'yes'))

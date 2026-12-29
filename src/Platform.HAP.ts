@@ -389,8 +389,8 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
 
         // Display device details
         this.infoLog(`Model: ${metaData.model}, [Version: ${metaData.version}, Serial Number: ${metaData.serialNumber}, Zones: ${JSON.stringify(metaData.zones)}]`)
-        const irrigationAccessory = await this.createIrrigationSystem(device, rainbird)
-        this.createLeakSensor(device, rainbird)
+        const irrigationAccessory = await this.runStep(device, () => this.createIrrigationSystem(device, rainbird))
+        void this.runStep(device, () => this.createLeakSensor(device, rainbird))
 
         // With "Delete Device" ticked there is no irrigation accessory. This used
         // to be dereferenced anyway, and the TypeError was caught below and
@@ -404,26 +404,26 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
             ? irrigationAccessory.context.configured[zoneId] ?? this.hap.Characteristic.IsConfigured.CONFIGURED
             : this.hap.Characteristic.IsConfigured.CONFIGURED
           if (configured === this.hap.Characteristic.IsConfigured.CONFIGURED) {
-            this.createZoneValve(device, rainbird, zoneId)
-            this.createContactSensor(device, rainbird, zoneId)
-            this.createTestZoneSwitch(device, rainbird, zoneId, capabilities.supportsTestZone)
+            void this.runStep(device, () => this.createZoneValve(device, rainbird, zoneId))
+            void this.runStep(device, () => this.createContactSensor(device, rainbird, zoneId))
+            void this.runStep(device, () => this.createTestZoneSwitch(device, rainbird, zoneId, capabilities.supportsTestZone))
           }
         }
         for (const programId of ['A', 'B', 'C', 'D']) {
-          this.createProgramSwitch(device, rainbird, programId)
+          void this.runStep(device, () => this.createProgramSwitch(device, rainbird, programId))
         }
-        this.createStopIrrigationSwitch(device, rainbird)
-        this.createDelayIrrigationSwitch(device, rainbird)
+        void this.runStep(device, () => this.createStopIrrigationSwitch(device, rainbird))
+        void this.runStep(device, () => this.createDelayIrrigationSwitch(device, rainbird))
 
         // Handle zone enable/disable
         rainbird.on('zone_enable', (zoneId, enabled) => {
           if (enabled) {
-            this.createContactSensor(device, rainbird, zoneId)
-            this.createTestZoneSwitch(device, rainbird, zoneId, capabilities.supportsTestZone)
+            void this.runStep(device, () => this.createContactSensor(device, rainbird, zoneId))
+            void this.runStep(device, () => this.createTestZoneSwitch(device, rainbird, zoneId, capabilities.supportsTestZone))
             // this.createZoneValve(device, rainbird, zoneId);
           } else {
-            this.removeContactSensor(device, rainbird, zoneId)
-            this.removeTestZoneSwitch(device, rainbird, zoneId)
+            void this.runStep(device, () => this.removeContactSensor(device, rainbird, zoneId))
+            void this.runStep(device, () => this.removeTestZoneSwitch(device, rainbird, zoneId))
             // this.removeZoneValve(device, rainbird, zoneId);
           }
         })
@@ -452,6 +452,19 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
         this.errorLog(`Skipping device at ${device.ipaddress} and continuing with other devices...`)
       }
     }))
+  }
+
+  /**
+   * One step of the set-up of a controller. An error that nothing catches would stop
+   * Homebridge, and it must not keep the other accessories from being set up either.
+   */
+  protected async runStep<T>(device: devicesConfig, step: () => T | Promise<T>): Promise<T | undefined> {
+    try {
+      return await step()
+    } catch (e: any) {
+      this.errorLog(`Could not set up an accessory of the RainBird controller at ${device.ipaddress}: ${e?.message ?? e}`)
+      return undefined
+    }
   }
 
   private async createIrrigationSystem(device: devicesConfig, rainbird: RainBirdService) {
@@ -504,7 +517,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
       this.debugLog(`Irrigation System uuid: ${device.ipaddress}-${rainbird!.model}-${rainbird!.serialNumber}, (${accessory.UUID})`)
 
       // link the accessory to your platform
-      this.externalOrPlatform(device, accessory)
+      await this.externalOrPlatform(device, accessory)
       this.accessories.push(accessory)
       return accessory
     } else {
@@ -569,7 +582,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
       this.debugLog(`Leak Sensor uuid: ${device.ipaddress}-${model}-${rainbird!.serialNumber}, (${accessory.UUID})`)
 
       // link the accessory to your platform
-      this.externalOrPlatform(device, accessory)
+      await this.externalOrPlatform(device, accessory)
       this.accessories.push(accessory)
     } else {
       if (this.platformLogging === 'debug' && device.showRainSensor) {
@@ -653,7 +666,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
       this.debugLog(`Valve Zone uuid: ${device.ipaddress}-${model}-${rainbird!.serialNumber}, (${accessory.UUID})`)
 
       // link the accessory to your platform
-      this.externalOrPlatform(device, accessory)
+      await this.externalOrPlatform(device, accessory)
       this.accessories.push(accessory)
     } else {
       if (this.platformLogging === 'debug' && device.showZoneValve) {
@@ -732,7 +745,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
       this.debugLog(`Contact Sensor uuid: ${device.ipaddress}-${model}-${rainbird!.serialNumber}, (${accessory.UUID})`)
 
       // link the accessory to your platform
-      this.externalOrPlatform(device, accessory)
+      await this.externalOrPlatform(device, accessory)
       this.accessories.push(accessory)
     } else {
       if (this.platformLogging === 'debug' && device.showValveSensor) {
@@ -794,7 +807,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
       accessory.context.zoneId = zoneId
       this.registerHandler(new TestZoneSwitch(this, accessory, device, rainbird))
       this.debugLog(`Test Zone Switch uuid: ${device.ipaddress}-${model}-${rainbird!.serialNumber}, (${accessory.UUID})`)
-      this.externalOrPlatform(device, accessory)
+      await this.externalOrPlatform(device, accessory)
       this.accessories.push(accessory)
     } else {
       if (this.platformLogging.includes('debug') && device.showTestZoneSwitch) {
@@ -879,7 +892,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
       this.debugLog(`Program Switch uuid: ${device.ipaddress}-${model}-${rainbird!.serialNumber}, (${accessory.UUID})`)
 
       // link the accessory to your platform
-      this.externalOrPlatform(device, accessory)
+      await this.externalOrPlatform(device, accessory)
       this.accessories.push(accessory)
     } else {
       if (this.platformLogging.includes('debug') && showProgramSwitch) {
@@ -944,7 +957,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
       this.debugLog(`Stop Irrigation Switch uuid: ${device.ipaddress}-${model}-${rainbird!.serialNumber}, (${accessory.UUID})`)
 
       // link the accessory to your platform
-      this.externalOrPlatform(device, accessory)
+      await this.externalOrPlatform(device, accessory)
       this.accessories.push(accessory)
     } else {
       if (this.platformLogging.includes('debug') && device.showStopIrrigationSwitch) {
@@ -1009,7 +1022,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
       this.debugLog(`Delay Irrigation Switch uuid: ${device.ipaddress}-${model}-${rainbird!.serialNumber}, (${accessory.UUID})`)
 
       // link the accessory to your platform
-      this.externalOrPlatform(device, accessory)
+      await this.externalOrPlatform(device, accessory)
       this.accessories.push(accessory)
     } else {
       if (this.platformLogging.includes('debug') && device.showDelayIrrigationSwitch) {
@@ -1021,7 +1034,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
   public async externalOrPlatform(device: devicesConfig, accessory: PlatformAccessory) {
     if (device.external) {
       this.debugWarnLog(`${accessory.displayName} External Accessory Mode`)
-      this.externalAccessory(accessory)
+      await this.externalAccessory(accessory)
     } else {
       this.debugLog(`${accessory.displayName} External Accessory Mode: ${device.external}`)
       this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
