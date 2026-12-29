@@ -24,7 +24,7 @@ export class ZoneValve extends DeviceBase {
 
   // Zone Valve Updates
   private zoneUpdateInProgress!: boolean
-  private doZoneUpdate: Subject<number>
+  private doZoneUpdate: Subject<CharacteristicValue>
 
   constructor(
     readonly platform: RainbirdPlatform,
@@ -137,9 +137,9 @@ export class ZoneValve extends DeviceBase {
         }),
         debounceTime(this.devicePushRate * 1000),
       )
-      .subscribe(async (zone: number) => {
+      .subscribe(async (active) => {
         try {
-          await this.pushChanges(zone)
+          await this.pushChanges(this.zoneId, active)
         } catch (e: any) {
           this.debugLog(`${this.constructor.name}: ${this.accessory.displayName} - ${e instanceof Error
             ? e.message
@@ -154,8 +154,12 @@ export class ZoneValve extends DeviceBase {
       })
   }
 
-  async pushChanges(zone: number): Promise<void> {
-    if (this.zoneValve.Active === this.hap.Characteristic.Active.ACTIVE) {
+  /**
+   * Pushes the requested changes to the RainbirdClient. What was asked for is
+   * passed on, as a status update can change the state of the valve before this.
+   */
+  async pushChanges(zone: number, active: CharacteristicValue): Promise<void> {
+    if (active === this.hap.Characteristic.Active.ACTIVE) {
       const durationSeconds = Number(this.irrigationContext.duration[this.zoneId] ?? 300)
       if (this.platform.supportsStackRunZone(this.accessory.context.deviceID)) {
         const durationMinutes = Math.max(1, Math.min(Math.ceil(durationSeconds / 60), 255))
@@ -169,14 +173,14 @@ export class ZoneValve extends DeviceBase {
 
     this.debugLog(
       `${this.constructor.name}: ${this.accessory.displayName}, pushChanges: [Valve: ${zone},`
-      + ` Active: ${this.zoneValve.Active}, SetDuration: ${this.irrigationContext.duration[this.zoneId]}]`,
+      + ` Active: ${active}, SetDuration: ${this.irrigationContext.duration[this.zoneId]}]`,
     )
   }
 
   private async setActive(value: CharacteristicValue) {
     this.debugLog(`${this.constructor.name}: ${this.accessory.displayName}, Set Active: ${value}`)
     this.zoneValve.Active = value
-    this.doZoneUpdate.next(this.zoneId)
+    this.doZoneUpdate.next(value)
   }
 
   private async setSetDuration(value: CharacteristicValue) {

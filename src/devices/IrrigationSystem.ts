@@ -38,7 +38,7 @@ export class IrrigationSystem extends DeviceBase {
 
   // Irrigation System Updates
   private irrigationSystemUpdateInProgress!: boolean
-  private doIrrigationSystemUpdate: Subject<number>
+  private doIrrigationSystemUpdate: Subject<{ zone: number, active: CharacteristicValue }>
 
   constructor(
     readonly platform: RainbirdPlatform,
@@ -260,12 +260,12 @@ export class IrrigationSystem extends DeviceBase {
           this.irrigationSystemUpdateInProgress = true
         }),
         // Wait per zone: a scene can change several at once, and each has to be sent
-        groupBy(zone => zone),
+        groupBy(({ zone }) => zone),
         mergeMap(changes => changes.pipe(debounceTime(this.devicePushRate * 1000))),
       )
-      .subscribe(async (zone: number) => {
+      .subscribe(async ({ zone, active }) => {
         try {
-          await this.pushChanges(zone)
+          await this.pushChanges(zone, active)
         } catch (e: any) {
           this.debugLog(`${this.constructor.name} ${this.accessory.displayName} - ${e instanceof Error
             ? e.message
@@ -370,10 +370,11 @@ export class IrrigationSystem extends DeviceBase {
   }
 
   /**
-   * Pushes the requested changes to the RainbirdClient
+   * Pushes the requested changes to the RainbirdClient. What was asked for is
+   * passed on, as a status update can change the state of the valve before this.
    */
-  async pushChanges(zone: number): Promise<void> {
-    if (this.valves.get(zone)!.Active === this.hap.Characteristic.Active.ACTIVE) {
+  async pushChanges(zone: number, active: CharacteristicValue): Promise<void> {
+    if (active === this.hap.Characteristic.Active.ACTIVE) {
       const durationSeconds = Number(this.accessory.context.duration[zone] ?? 300)
       if (this.platform.supportsStackRunZone(this.accessory.context.deviceID)) {
         const durationMinutes = Math.max(1, Math.min(Math.ceil(durationSeconds / 60), 255))
@@ -387,7 +388,7 @@ export class IrrigationSystem extends DeviceBase {
 
     this.debugLog(
       `${this.constructor.name} ${this.accessory.displayName}, pushChanges: [Valve: ${zone},`
-      + ` Active: ${this.valves.get(zone)!.Active}, SetDuration: ${this.accessory.context.duration[zone]}]`,
+      + ` Active: ${active}, SetDuration: ${this.accessory.context.duration[zone]}]`,
     )
   }
 
@@ -399,7 +400,7 @@ export class IrrigationSystem extends DeviceBase {
   private setValveActive(zone: number, value: CharacteristicValue) {
     this.debugLog(`${this.constructor.name} ${this.accessory.displayName}, Valve: ${zone}, Set Active: ${value}`)
     this.valves.get(zone)!.Active = value
-    this.doIrrigationSystemUpdate.next(zone)
+    this.doIrrigationSystemUpdate.next({ zone, active: value })
   }
 
   private setValveIsConfigured(zone: number, value: CharacteristicValue) {

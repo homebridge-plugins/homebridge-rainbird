@@ -119,4 +119,23 @@ describe('valves that are tapped shortly after each other', () => {
       expect(rainbird.deactivateZone).not.toHaveBeenCalled()
     }
   })
+
+  it('are sent as asked when a status update comes in between', async () => {
+    const rainbird = makeRainbird()
+    const { systemValve, zoneValve } = setUp(rainbird)
+
+    for (const valve of [
+      systemValve(1),
+      zoneValve,
+    ]) {
+      rainbird.activateZone.mockClear()
+      rainbird.state.get(1)!.queued = false
+      await valve.handleSetRequest(1)
+      rainbird.emit('status')
+      await vi.advanceTimersByTimeAsync(200)
+
+      expect(rainbird.activateZone).toHaveBeenCalledTimes(1)
+      expect(rainbird.deactivateZone).not.toHaveBeenCalled()
+    }
+  })
 })
