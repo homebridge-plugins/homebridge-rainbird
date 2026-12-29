@@ -386,6 +386,12 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
     }
   }
 
+  /** For a switch that starts something once: Homebridge shows it as on after the handler. */
+  private turnMatterSwitchBackOff(uuidKey: string): void {
+    // updateMatterState() never throws, so nothing is left unhandled here
+    setTimeout(() => void this.updateMatterState(uuidKey, 'onOff', { onOff: false }), 500)
+  }
+
   // ─── Irrigation System ───────────────────────────────────────────────────────
 
   private async registerMatterIrrigationSystem(device: devicesConfig, rainbird: RainBirdService): Promise<void> {
@@ -670,6 +676,8 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
           on: async () => {
             rainbird.deactivateAllZones()
             await rainbird.stopIrrigation()
+            // Left on, the next tap would only turn it off, and stop nothing
+            this.turnMatterSwitchBackOff(uuidKey)
           },
           off: async () => {
             // No action needed for off
@@ -770,12 +778,7 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
             } catch (e: any) {
               this.errorLog(`testZone(${zoneId}) failed: ${e.message}`)
             }
-            // Auto-turn off after test completes
-            setTimeout(() => {
-              // Unhandled here would end the process - the switch simply stays on
-              this.updateMatterState(uuidKey, 'onOff', { onOff: false })
-                .catch((e: any) => this.debugWarnLog(`Could not turn the test switch back off: ${e?.message ?? e}`))
-            }, 500)
+            this.turnMatterSwitchBackOff(uuidKey)
           },
           off: async () => {
             // No action needed for off

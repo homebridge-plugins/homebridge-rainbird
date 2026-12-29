@@ -223,3 +223,38 @@ describe('a restored matter accessory while its controller does not answer', () 
     expect(on).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('a matter switch that does something once', () => {
+  it('goes back to off after a stop, so that the next tap stops the water again', async () => {
+    vi.useFakeTimers()
+    try {
+      const { platform, matter } = makePlatform()
+      platform.config = { devices: [], options: {} }
+      platform.api.isMatterExternalsOnly = () => false
+      const rainbird: any = {
+        model: 'ESP',
+        serialNumber: '1',
+        version: '1',
+        deactivateAllZones: vi.fn(),
+        stopIrrigation: vi.fn(async () => {}),
+      }
+      await platform.registerMatterStopIrrigationSwitch({ ...device, showStopIrrigationSwitch: true }, rainbird)
+      const [[uuid, accessory]] = matter.registered
+      const { on } = accessory.handlers.onOff
+
+      await on()
+      matter.state.set(`${uuid} onOff`, { onOff: true }) // Homebridge does this after the handler
+      await vi.advanceTimersByTimeAsync(500)
+      expect(rainbird.stopIrrigation).toHaveBeenCalledTimes(1)
+      expect(matter.state.get(`${uuid} onOff`)).toEqual({ onOff: false })
+
+      matter.state.clear()
+      rainbird.stopIrrigation.mockRejectedValueOnce(new Error('offline'))
+      await expect(on()).rejects.toThrow('offline')
+      await vi.advanceTimersByTimeAsync(500)
+      expect(matter.state.size).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
