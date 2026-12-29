@@ -3,6 +3,7 @@
 ### Changed
 
 - fix: stop all watering when the irrigation system is turned off in homekit
+- chore(deps): dependency updates
 
 ## v3.1.15 (2026-12-29)
 
