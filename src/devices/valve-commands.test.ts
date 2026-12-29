@@ -8,6 +8,7 @@
 import { EventEmitter } from 'node:events'
 
 import * as hap from '@homebridge/hap-nodejs'
+import { RainBirdService } from 'rainbird'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { IrrigationSystem } from './IrrigationSystem.js'
@@ -137,5 +138,161 @@ describe('valves that are tapped shortly after each other', () => {
       expect(rainbird.activateZone).toHaveBeenCalledTimes(1)
       expect(rainbird.deactivateZone).not.toHaveBeenCalled()
     }
+  })
+})
+
+describe('a valve command that does not work', () => {
+  const errors = (log: any) => log.error.mock.calls.map(([, message]: string[]) => message)
+  const failLog = (rainbird: ReturnType<typeof makeRainbird>, message: string) => rainbird.emit('log', { level: 'warn', message })
+
+  /** Taps a valve and lets the command go out */
+  async function tap(valve: any, value: number) {
+    await valve.handleSetRequest(value)
+    await vi.advanceTimersByTimeAsync(200)
+  }
+
+  function running(rainbird: ReturnType<typeof makeRainbird>, zone: number) {
+    Object.assign(rainbird.state.get(zone)!, { active: true, running: true })
+    rainbird.emit('status')
+  }
+
+  it.each(['systemValve', 'zoneValve'] as const)('turns the %s back off when the zone in the queue does not start', async (which) => {
+    const rainbird = makeRainbird()
+    const { log, systemValve, zoneValve } = setUp(rainbird)
+    const valve = which === 'zoneValve'
+      ? zoneValve
+      : systemValve(1)
+
+    await tap(valve, 1)
+    failLog(rainbird, 'Zone 11: Failed to start [Error: offline]') // another zone
+    expect(valve.value).toBe(1)
+    failLog(rainbird, 'Zone 1: Failed to start [Error: offline]')
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(valve.value).toBe(0)
+    expect(errors(log)).toEqual([
+      expect.stringContaining('Zone 1 could not be turned on'),
+    ])
+    // Not left as waiting in the library, which a later status would bring back
+    rainbird.emit('status')
+    expect(valve.value).toBe(0)
+  })
+
+  it('turns the valve back off when the controller does not take a stacked zone', async () => {
+    const rainbird = makeRainbird()
+    const { log, systemValve } = setUp(rainbird, true)
+    rainbird.stackRunZone.mockImplementation(async () => {
+      failLog(rainbird, 'Failed to stack run zone 2: offline')
+    })
+
+    await tap(systemValve(2), 1)
+
+    expect(systemValve(2).value).toBe(0)
+    expect(errors(log)).toEqual([
+      expect.stringContaining('Zone 2 could not be turned on'),
+    ])
+  })
+
+  it.each(['systemValve', 'zoneValve'] as const)('turns the %s back on when the zone was not stopped', async (which) => {
+    const rainbird = makeRainbird()
+    const { log, systemValve, zoneValve } = setUp(rainbird)
+    const valve = which === 'zoneValve'
+      ? zoneValve
+      : systemValve(1)
+    running(rainbird, 1)
+    rainbird.deactivateZone.mockImplementationOnce(async (zone: number) => {
+      rainbird.state.get(zone)!.active = false // as the library does, before it sends anything
+      throw new Error('refused')
+    })
+
+    await tap(valve, 0)
+
+    expect(valve.value).toBe(1)
+    expect(errors(log)).toEqual(['Zone 1 could not be turned off: refused'])
+    expect(rainbird.refreshStatus).toHaveBeenCalled()
+  })
+
+  it('turns the valve back on when the controller does not answer, and sends the stop only once', async () => {
+    const rainbird = makeRainbird()
+    const { log, systemValve } = setUp(rainbird)
+    const valve = systemValve(1)
+    running(rainbird, 1)
+    let answer!: () => void
+    rainbird.deactivateZone.mockImplementation((zone: number) => {
+      rainbird.state.get(zone)!.active = false
+      return new Promise<void>(resolve => answer = resolve)
+    })
+
+    await tap(valve, 0)
+    expect(valve.value).toBe(0)
+    expect(errors(log)).toEqual([])
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(valve.value).toBe(1)
+    expect(errors(log)).toEqual([
+      expect.stringContaining('Zone 1 could not be turned off'),
+    ])
+
+    await tap(valve, 0)
+    expect(rainbird.deactivateZone).toHaveBeenCalledTimes(1)
+    answer()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(valve.value).toBe(0)
+    expect(errors(log)).toHaveLength(1)
+
+    // Once it is confirmed, the next stop is a new one
+    running(rainbird, 1)
+    await tap(valve, 0)
+    expect(rainbird.deactivateZone).toHaveBeenCalledTimes(2)
+  })
+
+  it('says nothing about a zone that was turned off again before it started', async () => {
+    const rainbird = makeRainbird()
+    const { log, systemValve } = setUp(rainbird)
+
+    await tap(systemValve(1), 1)
+    await tap(systemValve(1), 0)
+    failLog(rainbird, 'Zone 1: Failed to start [Error: offline]')
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(errors(log)).toEqual([])
+    expect(systemValve(1).value).toBe(0)
+  })
+
+  // The library only logs a failed start, so a new version with another text would hide it again
+  it.each([false, true])('is noticed with the real library (stacked: %s)', async (stacked) => {
+    const rainbird: any = new RainBirdService({
+      address: '10.0.0.1',
+      password: 'x',
+      refreshRate: 0,
+      showRequestResponse: false,
+      syncTime: false,
+    })
+    rainbird._metadata = {
+      model: 'ESP-Me',
+      serialNumber: 'a1b2',
+      version: '2.9',
+      zones: [1],
+    }
+    rainbird._zones = {
+      1: {
+        active: false,
+        queued: false,
+        running: false,
+        remainingDuration: 0,
+      },
+    }
+    const offline = async () => {
+      throw new Error('offline')
+    }
+    rainbird._client = { getProgramZoneState: offline, stackRunZone: offline }
+    const { log, systemValve } = setUp(rainbird, stacked)
+
+    await tap(systemValve(1), 1)
+
+    expect(systemValve(1).value).toBe(0)
+    expect(rainbird.isActive(1)).toBe(false)
+    expect(errors(log)).toEqual([
+      expect.stringContaining('Zone 1 could not be turned on'),
+    ])
   })
 })

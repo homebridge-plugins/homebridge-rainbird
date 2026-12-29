@@ -12,9 +12,9 @@ import { fromEvent, interval, Subject } from 'rxjs'
 import { debounceTime, skipWhile, tap } from 'rxjs/operators'
 
 import { safeTimerMs } from '../utils.js'
-import { DeviceBase } from './DeviceBase.js'
+import { ValveBase } from './ValveBase.js'
 
-export class ZoneValve extends DeviceBase {
+export class ZoneValve extends ValveBase {
   private zoneId: number
   private zoneValve!: {
     service: Service
@@ -141,14 +141,9 @@ export class ZoneValve extends DeviceBase {
         try {
           await this.pushChanges(this.zoneId, active)
         } catch (e: any) {
-          this.debugLog(`${this.constructor.name}: ${this.accessory.displayName} - ${e instanceof Error
-            ? e.message
-            : String(e)}`)
-          if (this.deviceLogging.includes('debug')) {
-            this.debugLog(`${this.constructor.name}: ${this.accessory.displayName} - ${e instanceof Error
-              ? e.message
-              : String(e)}`)
-          }
+          this.commandFailed(this.zoneId, `Zone ${this.zoneId} could not be turned ${active === this.hap.Characteristic.Active.ACTIVE
+            ? 'on'
+            : 'off'}: ${e?.message ?? e}`)
         }
         this.zoneUpdateInProgress = false
       })
@@ -161,20 +156,22 @@ export class ZoneValve extends DeviceBase {
   async pushChanges(zone: number, active: CharacteristicValue): Promise<void> {
     if (active === this.hap.Characteristic.Active.ACTIVE) {
       const durationSeconds = Number(this.irrigationContext.duration[this.zoneId] ?? 300)
-      if (this.platform.supportsStackRunZone(this.accessory.context.deviceID)) {
-        const durationMinutes = Math.max(1, Math.min(Math.ceil(durationSeconds / 60), 255))
-        await this.rainbird!.stackRunZone(0, zone, durationMinutes)
-      } else {
-        this.rainbird!.activateZone(zone, durationSeconds)
-      }
+      await this.startZone(zone, durationSeconds)
     } else {
-      await this.rainbird!.deactivateZone(zone)
+      await this.stopZone(zone)
     }
 
     this.debugLog(
       `${this.constructor.name}: ${this.accessory.displayName}, pushChanges: [Valve: ${zone},`
       + ` Active: ${active}, SetDuration: ${this.irrigationContext.duration[this.zoneId]}]`,
     )
+  }
+
+  protected showZoneActive(_zone: number, active: boolean): void {
+    this.zoneValve.Active = active
+      ? this.hap.Characteristic.Active.ACTIVE
+      : this.hap.Characteristic.Active.INACTIVE
+    this.updateHomeKitCharacteristics()
   }
 
   private async setActive(value: CharacteristicValue) {

@@ -7,6 +7,7 @@
 - docs(matter): say in the settings that turning on matter removes the homekit accessories
 - fix: send the command for every zone when a scene changes several zones at once
 - fix: do not lose a valve command when a status update comes in at the same moment
+- fix: show in homekit and in the log when a valve command did not work
 
 ## v3.1.14 (2026-12-29)
 
