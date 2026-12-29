@@ -5,6 +5,7 @@
 - fix(matter): remove accessories that are turned off in the settings, also with delete device
 - fix(matter): keep the accessories of a controller when its ip address changes (#613)
 - docs(matter): say in the settings that turning on matter removes the homekit accessories
+- fix: send the command for every zone when a scene changes several zones at once
 
 ## v3.1.14 (2026-12-29)
 

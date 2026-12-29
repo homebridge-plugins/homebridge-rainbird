@@ -9,7 +9,7 @@ import type { RainbirdPlatform } from '../Platform.HAP.js'
 import type { devicesConfig } from '../settings.js'
 
 import { fromEvent, interval, Subject } from 'rxjs'
-import { debounceTime, skipWhile, tap } from 'rxjs/operators'
+import { debounceTime, groupBy, mergeMap, skipWhile, tap } from 'rxjs/operators'
 
 import { safeTimerMs } from '../utils.js'
 import { DeviceBase } from './DeviceBase.js'
@@ -259,7 +259,9 @@ export class IrrigationSystem extends DeviceBase {
         tap(() => {
           this.irrigationSystemUpdateInProgress = true
         }),
-        debounceTime(this.devicePushRate * 1000),
+        // Wait per zone: a scene can change several at once, and each has to be sent
+        groupBy(zone => zone),
+        mergeMap(changes => changes.pipe(debounceTime(this.devicePushRate * 1000))),
       )
       .subscribe(async (zone: number) => {
         try {
