@@ -19,7 +19,8 @@ function makeMatterApi() {
     uuid: {
       generate: (seed: string) => seed,
     },
-    deviceTypes: {},
+    deviceTypes: { OnOffSwitch: 'switch' },
+    state: new Map<string, any>(),
     registerPlatformAccessories: vi.fn(async (_plugin: string, _platform: string, accessories: any[]) => {
       for (const accessory of accessories) {
         if (registered.has(accessory.UUID)) {
@@ -32,6 +33,9 @@ function makeMatterApi() {
       accessories.forEach(accessory => registered.delete(accessory.UUID))
     }),
     updatePlatformAccessories: vi.fn(async () => {}),
+    async updateAccessoryState(uuid: string, cluster: string, attributes: any) {
+      this.state.set(`${uuid} ${cluster}`, attributes)
+    },
     publishExternalAccessories: vi.fn(async () => {}),
   }
 }
@@ -45,7 +49,9 @@ function makePlatform(cached: any[] = []) {
     registeredMatterUuids: new Set(),
     wantedMatterAccessories: new Map(),
     matterSubscriptions: new Map(),
+    heldMatterSwitches: new Map(),
     debugLog: vi.fn(),
+    debugWarnLog: vi.fn(),
     infoLog: vi.fn(),
     warnLog: vi.fn(),
     errorLog: vi.fn(),
@@ -137,5 +143,83 @@ describe('a matter accessory that is set up twice in one run', () => {
 
     expect(matter.registerPlatformAccessories).toHaveBeenCalledTimes(2)
     expect(matter.registered.has('valve')).toBe(true)
+  })
+})
+
+describe('a restored matter accessory while its controller does not answer', () => {
+  const cachedSwitch = () => ({
+    UUID: 'program',
+    displayName: 'Program A',
+    clusters: {
+      onOff: { onOff: false },
+    },
+  })
+  const program = (on = vi.fn()) => ({
+    UUID: 'program',
+    displayName: 'Program A',
+    clusters: {
+      onOff: { onOff: true },
+    },
+    handlers: {
+      onOff: {
+        on,
+        off: vi.fn(),
+      },
+    },
+  })
+
+  /** As in a real start: the controller answers with nothing until it is there */
+  async function start(cached: any[], options: any = {}) {
+    const { platform, matter } = makePlatform(cached)
+    platform.config = { devices: [], options: {} }
+    platform.accessories = []
+    platform.api.isMatterExternalsOnly = () => options.externalsOnly === true
+    await platform.discoverDevices()
+    return { platform, matter }
+  }
+
+  it('refuses a switch command, and is shown as not reachable', async () => {
+    const { matter } = await start([
+      cachedSwitch(),
+      cachedValve(),
+    ])
+
+    const { handlers } = matter.registered.get('program')
+    await expect(handlers.onOff.on()).rejects.toThrow('not connected')
+    await expect(handlers.onOff.off()).rejects.toThrow('not connected')
+    expect(matter.state.get('program bridgedDeviceBasicInformation')).toEqual({ reachable: false })
+    expect(matter.state.get('valve bridgedDeviceBasicInformation')).toEqual({ reachable: false })
+  })
+
+  it('works once the controller answers, without a second registration', async () => {
+    const { platform, matter } = await start([
+      cachedSwitch(),
+      cachedValve(),
+    ])
+    const on = vi.fn()
+
+    await platform.registerOrUpdateMatterAccessory(device, 'program', () => program(on))
+    await platform.registerOrUpdateMatterAccessory(device, 'valve', () => valve())
+
+    expect(platform.errorLog).not.toHaveBeenCalled()
+    await matter.registered.get('program').handlers.onOff.on()
+    expect(on).toHaveBeenCalledTimes(1)
+    expect(matter.state.get('program onOff')).toEqual({ onOff: true })
+    expect(matter.state.get('program bridgedDeviceBasicInformation')).toEqual({ reachable: true })
+    expect(matter.state.get('valve bridgedDeviceBasicInformation')).toEqual({ reachable: true })
+  })
+
+  it('can be registered again after it was removed', async () => {
+    const { platform, matter } = await start([
+      cachedSwitch(),
+    ])
+    await platform.registerOrUpdateMatterAccessory(device, 'program', () => program())
+    platform.unregisterMatterAccessory('program')
+    const on = vi.fn()
+
+    await platform.registerOrUpdateMatterAccessory(device, 'program', () => program(on))
+    await matter.registered.get('program').handlers.onOff.on()
+
+    expect(on).toHaveBeenCalledTimes(1)
   })
 })

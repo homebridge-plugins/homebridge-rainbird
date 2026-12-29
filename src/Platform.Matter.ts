@@ -28,6 +28,8 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
   /** The Matter accessories that should be there: UUID to controller and one of the clusters */
   private readonly wantedMatterAccessories: Map<string, { device: devicesConfig, cluster: string }> = new Map()
   private readonly matterSubscriptions: Map<string, Subscription> = new Map()
+  /** The restored switches that refuse commands until their controller answers: UUID to the handlers they have by then */
+  private readonly heldMatterSwitches: Map<string, { on?: () => Promise<void>, off?: () => Promise<void> }> = new Map()
 
   get matterApi(): any {
     return (this.api as any).matter
@@ -69,6 +71,8 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
       this.warnLog('Matter is on for external accessories only on this bridge. Using HAP for the controllers that are not external.')
       hapControllers = super.discoverDevices(devices.filter(device => !device.external))
       devices = devices.filter(device => device.external)
+    } else {
+      await this.holdRestoredMatterAccessories()
     }
 
     let allOnMatter = true
@@ -159,6 +163,58 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
   }
 
   /**
+   * A restored accessory has no connection to its controller yet, and the library
+   * waits for one that is offline without an end. So it is shown as not reachable.
+   * Homebridge refuses the commands of a restored valve, but a restored switch
+   * would show that it was turned on while nothing was sent, so it is registered
+   * at once with handlers that refuse. A registration can only be done once, so
+   * these also pass the commands on when the controller is there.
+   */
+  private async holdRestoredMatterAccessories(): Promise<void> {
+    await Promise.all([
+      ...this.matterAccessories.values(),
+    ].map(async (accessory) => {
+      const uuid = accessory.UUID
+      if (accessory.clusters?.onOff) {
+        const command = (name: 'on' | 'off') => async () => {
+          const handler = this.heldMatterSwitches.get(uuid)?.[name]
+          if (!handler) {
+            throw new Error(`${accessory.displayName} is not connected to its controller yet`)
+          }
+          await handler()
+        }
+        try {
+          await this.matterApi.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [
+            {
+              ...accessory,
+              deviceType: this.matterApi.deviceTypes.OnOffSwitch,
+              handlers: {
+                onOff: {
+                  on: command('on'),
+                  off: command('off'),
+                },
+              },
+            },
+          ])
+          this.heldMatterSwitches.set(uuid, {})
+        } catch (e: any) {
+          this.debugWarnLog(`Could not prepare the restored Matter accessory ${accessory.displayName}: ${e.message}`)
+        }
+      }
+      await this.setMatterReachable(uuid, false)
+    }))
+  }
+
+  /** A registration does not change this, so it has to be set again once the controller is there. */
+  private async setMatterReachable(uuid: string, reachable: boolean): Promise<void> {
+    try {
+      await this.matterApi.updateAccessoryState(uuid, 'bridgedDeviceBasicInformation', { reachable })
+    } catch (e: any) {
+      this.debugLog(`Matter reachable update failed: ${e.message}`)
+    }
+  }
+
+  /**
    * Whether every Matter accessory of a controller is there. A failed
    * registration can also end without an error, and older Homebridge versions do
    * not wait for it, so ask for the state, and give it a moment.
@@ -234,8 +290,15 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
         // shows a valve as open while nothing is sent to the controller. It stays on
         // the bridge it was restored on, and keeps its saved state.
         this.matterAccessories.set(uuid, freshDef)
-        await this.matterApi.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [freshDef])
+        if (this.heldMatterSwitches.has(uuid)) {
+          this.heldMatterSwitches.set(uuid, freshDef.handlers.onOff)
+          await this.matterApi.updatePlatformAccessories([freshDef])
+          await this.matterApi.updateAccessoryState(uuid, 'onOff', freshDef.clusters.onOff)
+        } else {
+          await this.matterApi.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [freshDef])
+        }
         this.registeredMatterUuids.add(uuid)
+        await this.setMatterReachable(uuid, true)
         this.debugLog(`Restored cached Matter accessory: ${freshDef.displayName}`)
       } else if (existing) {
         // Registered earlier in this run (a zone that was enabled again), so only
@@ -303,6 +366,7 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
         this.matterApi.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory])
         this.matterAccessories.delete(uuid)
         this.registeredMatterUuids.delete(uuid)
+        this.heldMatterSwitches.delete(uuid)
         this.warnLog(`Removed Matter accessory: ${accessory.displayName}`)
       } catch (e: any) {
         this.errorLog(`Failed to unregister Matter accessory: ${accessory.displayName}: ${e.message}`)
