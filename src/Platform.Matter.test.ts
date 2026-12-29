@@ -5,6 +5,7 @@
  * functions cannot be saved, and an update does not take them. Tapping a valve
  * in Home then showed it as open while the controller was never told.
  */
+import { Buffer } from 'node:buffer'
 import { EventEmitter } from 'node:events'
 
 import { RainBirdService } from 'rainbird'
@@ -516,6 +517,7 @@ describe.each([
       isInUse: () => running,
       activateZone: vi.fn(() => queued = true),
       deactivateZone: vi.fn(async () => queued = false),
+      deactivateAllZones: vi.fn(() => queued = false),
       stopIrrigation: vi.fn(async () => {}),
       refreshStatus: vi.fn(),
     })
@@ -629,4 +631,92 @@ it('a matter valve goes back to closed when the real library cannot start the zo
 
   expect(matter.state.get(`${uuid} valveConfigurationAndControl`)).toEqual({ currentState: 0, targetState: 0 })
   expect(rainbird.isActive(1)).toBe(false)
+})
+
+// With the real library, as that is what keeps the zones that wait
+it('closing the matter valve of the controller also cancels the zones that wait', async () => {
+  const rainbird: any = new RainBirdService({
+    address: '10.0.0.1',
+    password: 'x',
+    refreshRate: 0,
+    showRequestResponse: false,
+    syncTime: false,
+  })
+  const idle = () => ({
+    active: false,
+    queued: false,
+    running: false,
+    remainingDuration: 0,
+  })
+  rainbird._metadata = {
+    model: 'ESP',
+    serialNumber: 'a1b2',
+    version: '1',
+    zones: [1, 2],
+  }
+  rainbird._zones = {
+    1: idle(),
+    2: idle(),
+  }
+  let running = 1
+  const started: number[] = []
+  rainbird._client = {
+    async getProgramZoneState() {
+      const page = Buffer.alloc(10)
+      page[3] = running
+        ? 1
+        : 0
+      page[6] = running
+      page.writeUInt16BE(running
+        ? 60
+        : 0, 8)
+      return {
+        toBuffer: () => page,
+      }
+    },
+    getRainSensorState: async () => ({ setPointReached: false }),
+    async stopIrrigation() {
+      running = 0
+    },
+    async runZone(zone: number) {
+      started.push(zone)
+      running = zone
+    },
+  }
+  const { platform, matter } = makePlatform()
+  const controller = { ...device, showZoneValve: true, includeZones: '' }
+  platform.config = {
+    devices: [controller],
+    options: {},
+  }
+
+  vi.useFakeTimers()
+  try {
+    await rainbird.updateStatus()
+    await platform.registerMatterIrrigationSystem(controller, rainbird)
+    await platform.registerMatterZoneValve(controller, rainbird, 2)
+    const valve = (model: string) => [
+      ...matter.registered.values(),
+    ].find(accessory => accessory.model === model).handlers.valveConfigurationAndControl
+
+    // Zone 1 runs, so zone 2 waits for it
+    await valve('ESP-valve-2').open({})
+    await vi.advanceTimersByTimeAsync(100)
+    expect(rainbird.isActive(2)).toBe(true)
+    expect(started).toEqual([])
+
+    await valve('ESP').close()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(started).toEqual([])
+    expect(rainbird.isActive()).toBe(false)
+    expect(rainbird.isInUse()).toBe(false)
+
+    // A zone that is opened after the stop still starts
+    await valve('ESP-valve-2').open({})
+    await vi.advanceTimersByTimeAsync(100)
+    expect(started).toEqual([2])
+  } finally {
+    vi.clearAllTimers()
+    vi.useRealTimers()
+  }
 })

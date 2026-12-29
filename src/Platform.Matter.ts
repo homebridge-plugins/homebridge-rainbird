@@ -481,6 +481,7 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
           },
           close: async () => {
             startedZones.clear()
+            rainbird.deactivateAllZones() // or the zones that still wait start after this
             await rainbird.stopIrrigation()
           },
         },
