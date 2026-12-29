@@ -6,6 +6,7 @@
 - fix: keep the accessories of two controllers apart when they report no serial number
 - fix: send each controller the start command it knows when two report no serial number
 - fix(matter): show a valve as closed again when its zone did not start
+- fix: do not show the delay switch as off when the delay is not known, and update it in matter
 
 ## v3.1.16 (2026-12-29)
 

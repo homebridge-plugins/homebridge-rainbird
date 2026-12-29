@@ -62,3 +62,10 @@ export function safeTimerMs(ms: number): number {
 export function hasSerialNumber(serialNumber: string | undefined): boolean {
   return /[^0]/.test(serialNumber ?? '')
 }
+
+const RETRY_MINUTES = [1, 2, 5, 10, 30, 60]
+
+/** How long to wait after a number of failures in a row: longer each time, up to an hour */
+export function retryDelayMs(failures: number): number {
+  return RETRY_MINUTES[Math.min(failures, RETRY_MINUTES.length) - 1] * 60_000
+}

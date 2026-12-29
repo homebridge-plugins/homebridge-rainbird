@@ -9,11 +9,15 @@ import type { Subscription } from 'rxjs'
 import type { devicesConfig } from './settings.js'
 
 import { LogLevel } from 'rainbird'
-import { fromEvent } from 'rxjs'
+import { concatMap, defer, fromEvent, repeat, timer } from 'rxjs'
 
+import { readIrrigationDelay } from './devices/DelayIrrigationSwitch.js'
 import { watchFailedStarts } from './devices/ValveBase.js'
 import { RainbirdPlatform } from './Platform.HAP.js'
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js'
+import { retryDelayMs } from './utils.js'
+
+const HOUR_MS = 3600000
 
 /**
  * RainbirdMatterPlatform
@@ -758,10 +762,9 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
     const displayName = await this.validateAndCleanDisplayName(rawName, 'configDeviceName Delay Irrigation', rawName)
     const irrigationDelay = device.irrigationDelay ?? 1
 
-    const initialDelay = await rainbird.getIrrigationDelay().catch((e: any) => {
-      this.debugLog(`Failed to get irrigation delay for ${device.ipaddress}: ${e.message}`)
-      return 0
-    })
+    const uuid = this.matterApi.uuid.generate(uuidKey)
+    const savedState = this.matterAccessories.get(uuid)?.clusters?.onOff?.onOff
+    const initialState = await this.readMatterDelayState(rainbird)
 
     await this.registerOrUpdateMatterAccessory(device, uuidKey, () => ({
       UUID: this.matterApi.uuid.generate(uuidKey),
@@ -773,7 +776,7 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
       firmwareRevision: rainbird.version ?? this.version,
       hardwareRevision: '1.0.0',
       clusters: {
-        onOff: { onOff: initialDelay > 0 },
+        onOff: { onOff: initialState ?? savedState ?? false },
       },
       handlers: {
         onOff: {
@@ -787,6 +790,51 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
       },
       context: { deviceId: uuidKey },
     }))
+
+    // Matter has no "unknown" for a switch, so until it is known it is not reachable
+    if (initialState === undefined && !device.external) {
+      await this.setMatterReachable(uuid, false)
+    }
+    this.ensureMatterSubscription(uuidKey, () => this.refreshMatterDelay(uuidKey, rainbird, initialState !== undefined))
+  }
+
+  /** Whether watering is delayed, or undefined when the controller does not say */
+  private async readMatterDelayState(rainbird: RainBirdService): Promise<boolean | undefined> {
+    try {
+      return await readIrrigationDelay(rainbird) > 0
+    } catch (e: any) {
+      this.debugLog(`The irrigation delay is not known: ${e.message}`)
+      return undefined
+    }
+  }
+
+  /** The library has no event for the delay, so ask for it every hour, and sooner after a failure */
+  private refreshMatterDelay(uuidKey: string, rainbird: RainBirdService, known: boolean): Subscription {
+    let failures = known
+      ? 0
+      : 1
+    const subscription = defer(() => timer(failures
+      ? retryDelayMs(failures)
+      : HOUR_MS)).pipe(
+      concatMap(async () => {
+        const state = await this.readMatterDelayState(rainbird)
+        if (state === undefined) {
+          failures++
+          return
+        }
+        failures = 0
+        await this.updateMatterState(uuidKey, 'onOff', { onOff: state })
+        if (!known) {
+          known = true
+          await this.setMatterReachable(this.matterApi.uuid.generate(uuidKey), true)
+        }
+      }),
+      repeat(),
+    ).subscribe()
+    this.registerHandler({
+      shutdown: () => subscription.unsubscribe(),
+    })
+    return subscription
   }
 
   // ─── Test Zone Switch ────────────────────────────────────────────────────────

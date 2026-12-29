@@ -225,7 +225,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
       : 'maybe'
   }
 
-  private registerHandler<T extends object>(handler: T): T {
+  protected registerHandler<T extends object>(handler: T): T {
     this.handlers.push(handler)
     return handler
   }

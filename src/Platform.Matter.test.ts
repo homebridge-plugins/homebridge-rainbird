@@ -50,6 +50,7 @@ function makePlatform(cached: any[] = []) {
     api: { matter },
     matterAccessories: new Map(),
     savedAddresses: new Set(),
+    handlers: [],
     registeredMatterUuids: new Set(),
     wantedMatterAccessories: new Map(),
     matterSubscriptions: new Map(),
