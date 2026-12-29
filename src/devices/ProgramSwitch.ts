@@ -67,6 +67,8 @@ export class ProgramSwitch extends DeviceBase {
     if (value) {
       await this.rainbird!.startProgram(this.accessory.context.programId)
     } else {
+      // Off means that no more water runs, so also not from zones that were started by hand
+      this.rainbird!.deactivateAllZones()
       await this.rainbird!.stopIrrigation()
     }
   }

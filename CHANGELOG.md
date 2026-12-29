@@ -11,6 +11,7 @@
 - fix: do not stop homebridge when an accessory cannot be made, and still make the others
 - fix: set up a controller by itself after an error at the start, without a restart of homebridge
 - fix(matter): cancel the zones that wait when the valve of the controller is closed
+- fix: also cancel the zones that wait when a program switch is turned off
 
 ## v3.1.16 (2026-12-29)
 

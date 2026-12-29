@@ -681,6 +681,8 @@ export class RainbirdMatterPlatform extends RainbirdPlatform {
             await rainbird.startProgram(programId)
           },
           off: async () => {
+            // Off means that no more water runs, so also not from zones that were started by hand
+            rainbird.deactivateAllZones()
             await rainbird.stopIrrigation()
           },
         },
