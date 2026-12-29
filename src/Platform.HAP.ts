@@ -48,7 +48,7 @@ const UNKNOWN_FIRMWARE_VERSION = 'Unknown'
 export class RainbirdPlatform implements DynamicPlatformPlugin {
   public accessories: PlatformAccessory[]
   private readonly handlers: object[] = []
-  private readonly controllerCapabilities = new Map<string, ControllerCapabilities>()
+  private readonly controllerCapabilities = new Map<RainBirdService, ControllerCapabilities>()
   /** The controller addresses that the restored accessories were last used for */
   protected readonly savedAddresses: Set<string | undefined> = new Set()
   public readonly api: API
@@ -235,8 +235,8 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
     return new PlatformAccessoryCtor(displayName, uuid)
   }
 
-  public supportsStackRunZone(deviceId: string): boolean {
-    return this.controllerCapabilities.get(deviceId)?.supportsStackRunZone ?? false
+  public supportsStackRunZone(rainbird: RainBirdService): boolean {
+    return this.controllerCapabilities.get(rainbird)?.supportsStackRunZone ?? false
   }
 
   protected async detectControllerCapabilities(rainbird: RainBirdService): Promise<ControllerCapabilities> {
@@ -384,7 +384,7 @@ export class RainbirdPlatform implements DynamicPlatformPlugin {
         const metaData = await rainbird.init()
         this.debugLog(JSON.stringify(metaData))
         const capabilities = await this.detectControllerCapabilities(rainbird)
-        this.controllerCapabilities.set(metaData.serialNumber, capabilities)
+        this.controllerCapabilities.set(rainbird, capabilities)
         await this.logControllerEnhancements(rainbird, capabilities)
 
         // Display device details

@@ -10,13 +10,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { RainbirdPlatform } from './Platform.HAP.js'
 
-const { controllers, serials } = vi.hoisted(() => ({
+const { controllers, serials, withoutStacking } = vi.hoisted(() => ({
   /** Each controller that was started, by its address */
   controllers: new Map<string, any>(),
   /** What each address reports as its serial number */
   serials: {
     of: ((address: string) => address) as (address: string) => string | undefined,
   },
+  /** The controllers that do not know the command to start a zone after the others */
+  withoutStacking: new Set<string>(),
 }))
 
 vi.mock('rainbird', async () => {
@@ -29,14 +31,14 @@ vi.mock('rainbird', async () => {
       zones = [1]
       serialNumber: string | undefined
 
-      constructor(options: { address: string }) {
+      constructor(private options: { address: string }) {
         super()
         this.serialNumber = serials.of(options.address)
         controllers.set(options.address, this)
       }
 
       init = async () => this
-      getCommandSupport = async () => true
+      getCommandSupport = async (command: number) => command !== 0x4B || !withoutStacking.has(this.options.address)
       getWaterBudget = async () => undefined
       getZonesSeasonalAdjustFactor = async () => undefined
       getControllerEventTimestamp = async () => undefined
@@ -49,6 +51,8 @@ vi.mock('rainbird', async () => {
       refreshStatus = () => {}
       deactivateAllZones = () => {}
       stopIrrigation = vi.fn(async () => {})
+      activateZone = vi.fn()
+      stackRunZone = vi.fn(async () => {})
       toJSON = () => ({})
     },
   }
@@ -135,6 +139,7 @@ const saved = async (devices: Record<string, any>) => (await start(devices)).sav
 beforeEach(() => {
   vi.useFakeTimers()
   controllers.clear()
+  withoutStacking.clear()
 })
 
 afterEach(() => {
@@ -221,6 +226,26 @@ describe.each([
     expect(removed()).toEqual([])
     controllers.get('10.0.0.1').emit('zone_enable', 1, false)
     expect(removed()).toEqual(['10.0.0.1 ESP-Me-1', '10.0.0.1 ESP-Me-test-1'])
+  })
+
+  it('each get the start command that they know', async () => {
+    for (const [without, other] of [
+      ['10.0.0.1', '10.0.0.2'],
+      ['10.0.0.2', '10.0.0.1'],
+    ]) {
+      withoutStacking.clear()
+      withoutStacking.add(without)
+      const { accessory } = await start({ '10.0.0.1': everything, '10.0.0.2': everything })
+      for (const address of [without, other]) {
+        await accessory(address, 'ESP-Me-valve-1').getService(hap.Service.Valve)!.getCharacteristic(hap.Characteristic.Active).handleSetRequest(1)
+      }
+      await vi.advanceTimersByTimeAsync(200)
+
+      expect(controllers.get(without).activateZone).toHaveBeenCalledTimes(1)
+      expect(controllers.get(without).stackRunZone).not.toHaveBeenCalled()
+      expect(controllers.get(other).activateZone).not.toHaveBeenCalled()
+      expect(controllers.get(other).stackRunZone).toHaveBeenCalledTimes(1)
+    }
   })
 
   describe('after a move to a new address', () => {

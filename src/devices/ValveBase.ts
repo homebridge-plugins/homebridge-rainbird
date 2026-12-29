@@ -55,7 +55,7 @@ export abstract class ValveBase extends DeviceBase {
     this.startedZones.add(zone)
     this.pendingStops.delete(zone)
     this.pendingStops.delete(ALL_ZONES)
-    if (this.platform.supportsStackRunZone(this.accessory.context.deviceID)) {
+    if (this.platform.supportsStackRunZone(this.rainbird)) {
       const durationMinutes = Math.max(1, Math.min(Math.ceil(durationSeconds / 60), 255))
       await this.rainbird!.stackRunZone(0, zone, durationMinutes)
     } else {
