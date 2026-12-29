@@ -103,6 +103,7 @@
   <li><strong>Matter</strong> support is available when running Homebridge v2.0+ with Matter enabled:</li>
   <ul>
     <li>The plugin uses Matter by default when Matter is available and enabled in Homebridge, and falls back to HAP otherwise.</li>
+    <li><strong>Turning on Matter for the bridge replaces the HomeKit accessories</strong>, also when the Matter bridge is not paired with an app yet. The HomeKit accessories are removed, and their rooms and automations are lost. To keep them, turn off <strong>Enable Matter Support</strong> before you turn on Matter for the bridge.</li>
     <li>Set <code>options.enableMatter: false</code> or <code>options.preferMatter: false</code> to always use HAP.</li>
     <li>In Matter mode the controller is shown as one water valve. Opening it starts the first zone. To control each zone, turn on <strong>Show Zones as Valve Accessories</strong>, or turn Matter off to get the full HomeKit irrigation system.</li>
   </ul>

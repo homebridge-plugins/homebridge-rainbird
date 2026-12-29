@@ -303,7 +303,7 @@
             "title": "Enable Matter Support",
             "type": "boolean",
             "default": true,
-            "description": "Enable Homebridge Matter support. When enabled and Matter is available on your Homebridge instance, RainBird devices will be registered as Matter accessories."
+            "description": "Enable Homebridge Matter support. When enabled and Matter is available on your Homebridge instance, RainBird devices will be registered as Matter accessories. These replace the HomeKit accessories, also when the Matter bridge is not paired with an app yet: the HomeKit accessories are removed, and their rooms and automations are lost. To keep them, turn this off before you turn on Matter for the bridge."
           },
           "preferMatter": {
             "title": "Prefer Matter over HAP",
