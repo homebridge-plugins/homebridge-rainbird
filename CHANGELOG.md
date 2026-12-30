@@ -1,3 +1,9 @@
+## v3.1.18 (Pending Release)
+
+### Changed
+
+- fix: check the clock of the controller only once per hour, with rainbird 1.2.21
+
 ## v3.1.17 (2026-12-29)
 
 ### Changed
