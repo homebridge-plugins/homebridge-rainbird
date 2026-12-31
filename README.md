@@ -39,7 +39,7 @@ Homebridge plugin to integrate RainBird irrigation controllers into HomeKit
 
 - **Matter** support is available when running Homebridge v2.0+ with Matter enabled:
   - The plugin uses Matter by default when Matter is available and enabled in Homebridge, and falls back to HAP otherwise.
-  - Turning on Matter for the bridge replaces the HomeKit accessories, also when the Matter bridge is not paired with an app yet. The HomeKit accessories are removed, and their rooms and automations are lost. To keep them, turn off **Enable Matter Support** before you turn on Matter for the bridge.
+  - **Turning on Matter for the bridge replaces the HomeKit accessories**, also when the Matter bridge is not paired with an app yet. The HomeKit accessories are removed, and their rooms and automations are lost. To keep them, turn off **Enable Matter Support** before you turn on Matter for the bridge.
   - Set `options.enableMatter: false` or `options.preferMatter: false` to always use HAP.
   - In Matter mode the controller is shown as one water valve. Opening it starts the first zone. To control each zone, turn on **Show Zones as Valve Accessories**, or turn Matter off to get the full HomeKit irrigation system.
 

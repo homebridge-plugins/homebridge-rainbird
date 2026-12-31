@@ -47,7 +47,7 @@
     "lint": "eslint . --max-warnings=0",
     "lint:fix": "npm run lint -- --fix",
     "watch": "npm run build && npm link && nodemon",
-    "plugin-ui": "rsync ./src/homebridge-ui/public/index.html ./dist/homebridge-ui/public/",
+    "plugin-ui": "ui-kit check && ui-kit build",
     "build": "rimraf ./dist && tsc && npm run plugin-ui",
     "prepublishOnly": "npm run lint && npm run build",
     "docs": "typedoc",
@@ -55,7 +55,8 @@
     "test": "vitest run",
     "test:watch": "vitest watch",
     "test-coverage": "npm run test -- --coverage",
-    "changelog:sync": "node .github/scripts/sync-changelog.mjs"
+    "changelog:sync": "node .github/scripts/sync-changelog.mjs",
+    "ui:preview": "ui-kit preview"
   },
   "publishConfig": {
     "access": "public"
@@ -67,11 +68,11 @@
   },
   "devDependencies": {
     "@antfu/eslint-config": "^11.0.0",
+    "@bwp91/plugin-ui-kit": "^1.0.0",
     "@types/node": "^26.6.12",
     "@vitest/coverage-v8": "^5.1.2",
     "ajv": "^8.21.0",
     "eslint": "^10.17.0",
-    "globals": "^17.15.1",
     "homebridge": "^2.6.0",
     "nodemon": "^3.1.15",
     "rimraf": "^6.1.7",
