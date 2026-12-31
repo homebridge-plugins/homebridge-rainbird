@@ -43,6 +43,6 @@ describe('the settings page', () => {
     expect(text()).toContain('Device IDRB-1')
     expect(text()).toContain('ModelESP-TM2')
     expect(text()).toContain('Firmware Version1.3')
-    expect(text()).toContain('External Accessories Will Not Display Here.')
+    expect(text()).toContain('Devices that you add to the Home app one by one (external accessories) are not listed here.')
   })
 })

@@ -1,4 +1,4 @@
-import { definePluginUi, devicesTab, settingsTab, supportTab } from '@bwp91/plugin-ui-kit'
+import { definePluginUi, deviceFields, devicesTab, EXTERNAL_NOTE, settingsTab, supportTab } from '@bwp91/plugin-ui-kit'
 
 import logo from '../branding/Homebridge_x_Rainbird.svg'
 
@@ -9,21 +9,12 @@ export default definePluginUi({
   tabs: [
     settingsTab(),
     devicesTab({
-      fields: [
-        {
-          label: 'Device ID',
-          value: device => device.context.deviceID,
-        },
-        {
-          label: 'Model',
-          value: device => device.context.model,
-        },
-        {
-          label: 'Firmware Version',
-          value: device => device.context.FirmwareRevision,
-        },
-      ],
-      note: 'External Accessories Will Not Display Here.',
+      fields: deviceFields({
+        id: device => device.context.deviceID,
+        model: device => device.context.model,
+        firmware: device => device.context.FirmwareRevision,
+      }),
+      note: EXTERNAL_NOTE,
     }),
     supportTab(),
   ],
