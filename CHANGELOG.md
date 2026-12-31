@@ -6,6 +6,7 @@
 - chore(github): let Dependabot check for updates once a month, with small updates together
 - feat(ui): use the shared settings page of the homebridge plugins
 - chore: remove ts-node, nodemon, typedoc and eslint, as nothing uses them directly
+- ci: use the same release workflow as the other plugins
 
 ## v3.1.18 (2026-12-30)
 
