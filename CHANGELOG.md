@@ -8,6 +8,7 @@
 - chore: remove ts-node, nodemon, typedoc and eslint, as nothing uses them directly
 - ci: use the same release workflow as the other plugins
 - fix(ui): give the settings page the same look as in the other plugins
+- chore(github): use the default code scanning of github, without a workflow file
 
 ## v3.1.18 (2026-12-30)
 
